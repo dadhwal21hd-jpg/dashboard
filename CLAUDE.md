@@ -72,13 +72,21 @@ Supabase.** Keep it that way until the owner says otherwise.
   template. At the time that was 574 + 2 sales rows (1,024 units, ₹49 L) and 62
   return rows. Their classification rules (§3) stay in place — to bring them
   back, remove `dropBrands` and restore the two `<option>`s in `#brand-filter`.
+- **Frontier Raas group only** — owner, 9 Dec 2026: "no other party name should
+  appear". The route passes `onlyCustomers` (the "Frontier Raas Group" members in
+  clusters.ts) to `process()`, which drops every other buyer from sales and
+  returns; stock holds for anyone else show as "Other customer". Full version
+  kept as git branch `backup/all-customers-2026-12-09` (tag
+  `backup-all-customers-2026-12-09`). Undo: remove `onlyCustomers` in the route.
 - **`ORACLE_UPDATED` is ignored** — owner's instruction. It only covers ~Jul 2026
   onward; pointed at it, every return since 2021 was netted against four months
   of sales and 19 customers went negative (measured 11 Nov 2026).
 - **DASH** (owner-maintained, cleaned history): 1 Apr 2021 – 7 Nov 2026, 78,651
   rows on 11 Nov 2026 (plus ~14k fully blank rows at the bottom — harmless).
   Columns: Item Description · Design · ArtSize · Buyer Name · Bill No. · Bill Dt.
-  · (blank header) · Quantity · BP · MFG Lot. Price column is **`BP`**. Gowns
+  · (blank header) · Quantity · BP · MFG Lot. Price column is **`BP`**, which **is the MRP** (owner, 17 Nov 2026 — the "Min/Max
+  MRP ₹" filter on BP is correct; it checks each bill line, inclusive). **`ArtSize`**
+  (L ~80%, XL, XXL, M, …; 99% filled) is not read yet; GOODS_RETURN has no size. Gowns
   plus ~570 fabric lines. Cold read ~3.5 s.
 - **GOODS_RETURN**: 6 Apr 2021 onward, ~4,100 rows. Columns: Item Description ·
   Design · Buyer Name · Bill No. · Bill Dt. · Quantity · Rate. No reason column.

@@ -33,6 +33,7 @@ export const CLUSTERS: ClusterDef[] = [
       // How the DASH sheet spells the two above (Nov 2026; GNE added on the
       // user's request — the "GNE Exports Pvt. Ltd." line never matched it).
       "GNE EXPORTS PVT.LTD.",
+      "GNE EXPORTS", // DASH spelling seen Dec 2026
       "FRONTIER CLOTTH HOUSE PVT.LTD (Front Phg)",
     ],
   },

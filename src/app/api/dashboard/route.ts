@@ -12,6 +12,11 @@ import { fetchDesignMap, designsConfigured } from "@/lib/designs";
 import { getStableDesignToken } from "@/lib/signing";
 import { clearDriveCache } from "@/lib/drive";
 import { fetchStockMap } from "@/lib/stock";
+import { CLUSTERS } from "@/lib/clusters";
+
+const ONLY_CLUSTER = CLUSTERS.find((c) => c.name === "Frontier Raas Group");
+const onlyKey = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
+const ONLY_NAMES = new Set((ONLY_CLUSTER?.members ?? []).map(onlyKey));
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; 
@@ -60,7 +65,12 @@ export async function GET(req: NextRequest) {
 
     // Fabric (Labotanica) and suits (Unstitched) are off for now — owner, 11 Nov 2026.
     // Their classification rules stay in classifyBrand(); delete this to bring them back.
-    const data = runProcessor(rows, returnRows, { dropBrands: ["labotanica", "unstitched"] });
+    // Frontier Raas group only — owner, 9 Dec 2026. Every other customer is left out.
+    // Full version: git branch backup/all-customers-2026-12-09. Delete onlyCustomers to undo.
+    const data = runProcessor(rows, returnRows, {
+      dropBrands: ["labotanica", "unstitched"],
+      onlyCustomers: ONLY_CLUSTER?.members,
+    });
 
     const [designMap, { stock: stockMap, held: heldMap }, foldName] = await Promise.all([
       fetchDesignMap(force),
@@ -76,7 +86,11 @@ export async function GET(req: NextRequest) {
     // Who each style's stock is held for (open orders), names spelled as in sales.
     const held: Record<string, [string, number][]> = {};
     for (const [sn, list] of Object.entries(heldMap)) {
-      if (ordered.has(sn)) held[sn] = list.map(([c, q]) => [foldName(c), q]);
+      if (ordered.has(sn)) held[sn] = list.map(([c, q]) => {
+        const n = foldName(c);
+        // Holds for anyone outside the group show without a name.
+        return [ONLY_NAMES.size && !ONLY_NAMES.has(onlyKey(n)) ? "Other customer" : n, q];
+      });
     }
 
     const origin = req.nextUrl.origin;

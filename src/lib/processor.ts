@@ -287,7 +287,7 @@ function isExcludedBuyer(name: unknown): boolean {
 export function process(
   rowsIn: SheetRow[],
   returnRowsIn: SheetRow[] = [],
-  opts: { skipReturnBrands?: Brand[]; dropBrands?: Brand[] } = {},
+  opts: { skipReturnBrands?: Brand[]; dropBrands?: Brand[]; onlyCustomers?: string[] } = {},
 ): DashboardData {
   if (!rowsIn.length) {
     throw new Error("Sheet has no data rows.");
@@ -301,10 +301,15 @@ export function process(
   // dropBrands: gone from sales AND returns, everywhere. skipReturnBrands: returns only.
   const drop = new Set(opts.dropBrands ?? []);
   const skipRet = new Set([...(opts.skipReturnBrands ?? []), ...drop]);
+  // onlyCustomers: keep only these buyers (case/space-insensitive), sales and returns.
+  const onlyKey = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  const only = opts.onlyCustomers ? new Set(opts.onlyCustomers.map(onlyKey)) : null;
   let rows = rowsIn.filter((r) => !isExcludedBuyer(r[colMap.cust]) &&
+    !(only && !only.has(onlyKey(r[colMap.cust]))) &&
     !(drop.size && drop.has(extractRow(colMap, r).brand)));
   let returnRows = returnsColMap
     ? returnRowsIn.filter((r) => !isExcludedBuyer(r[returnsColMap.cust]) &&
+        !(only && !only.has(onlyKey(r[returnsColMap.cust]))) &&
         !(skipRet.size && skipRet.has(extractRow(returnsColMap, r).brand)))
     : returnRowsIn;
 
