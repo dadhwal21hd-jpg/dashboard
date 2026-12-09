@@ -12,13 +12,7 @@ import { fetchDesignMap, designsConfigured } from "@/lib/designs";
 import { getStableDesignToken } from "@/lib/signing";
 import { clearDriveCache } from "@/lib/drive";
 import { fetchStockMap } from "@/lib/stock";
-import { CLUSTERS } from "@/lib/clusters";
-
-const ONLY_CLUSTER = CLUSTERS.find((c) => c.name === "Frontier Raas Group");
-const onlyKey = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
-// Frontier Clotth House is left out even though it's in the group — owner, 9 Dec 2026.
-const ONLY_MEMBERS = (ONLY_CLUSTER?.members ?? []).filter((m) => !/CLOTTH HOUSE/i.test(m));
-const ONLY_NAMES = new Set(ONLY_MEMBERS.map(onlyKey));
+import { ONLY_MEMBERS, scopeName } from "@/lib/scope";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; 
@@ -67,8 +61,7 @@ export async function GET(req: NextRequest) {
 
     // Fabric (Labotanica) and suits (Unstitched) are off for now — owner, 11 Nov 2026.
     // Their classification rules stay in classifyBrand(); delete this to bring them back.
-    // Frontier Raas group only — owner, 9 Dec 2026. Every other customer is left out.
-    // Full version: git branch backup/all-customers-2026-12-09. Delete onlyCustomers to undo.
+    // Frontier Raas group only (minus Clotth House) — see src/lib/scope.ts.
     const data = runProcessor(rows, returnRows, {
       dropBrands: ["labotanica", "unstitched"],
       onlyCustomers: ONLY_MEMBERS,
@@ -88,11 +81,7 @@ export async function GET(req: NextRequest) {
     // Who each style's stock is held for (open orders), names spelled as in sales.
     const held: Record<string, [string, number][]> = {};
     for (const [sn, list] of Object.entries(heldMap)) {
-      if (ordered.has(sn)) held[sn] = list.map(([c, q]) => {
-        const n = foldName(c);
-        // Holds for anyone outside the group show without a name.
-        return [ONLY_NAMES.size && !ONLY_NAMES.has(onlyKey(n)) ? "Other customer" : n, q];
-      });
+      if (ordered.has(sn)) held[sn] = list.map(([c, q]) => [scopeName(foldName(c)), q]);
     }
 
     const origin = req.nextUrl.origin;
