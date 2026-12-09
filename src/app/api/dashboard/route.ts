@@ -16,7 +16,9 @@ import { CLUSTERS } from "@/lib/clusters";
 
 const ONLY_CLUSTER = CLUSTERS.find((c) => c.name === "Frontier Raas Group");
 const onlyKey = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
-const ONLY_NAMES = new Set((ONLY_CLUSTER?.members ?? []).map(onlyKey));
+// Frontier Clotth House is left out even though it's in the group — owner, 9 Dec 2026.
+const ONLY_MEMBERS = (ONLY_CLUSTER?.members ?? []).filter((m) => !/CLOTTH HOUSE/i.test(m));
+const ONLY_NAMES = new Set(ONLY_MEMBERS.map(onlyKey));
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; 
@@ -69,7 +71,7 @@ export async function GET(req: NextRequest) {
     // Full version: git branch backup/all-customers-2026-12-09. Delete onlyCustomers to undo.
     const data = runProcessor(rows, returnRows, {
       dropBrands: ["labotanica", "unstitched"],
-      onlyCustomers: ONLY_CLUSTER?.members,
+      onlyCustomers: ONLY_MEMBERS,
     });
 
     const [designMap, { stock: stockMap, held: heldMap }, foldName] = await Promise.all([

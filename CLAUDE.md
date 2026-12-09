@@ -74,7 +74,7 @@ Supabase.** Keep it that way until the owner says otherwise.
   back, remove `dropBrands` and restore the two `<option>`s in `#brand-filter`.
 - **Frontier Raas group only** — owner, 9 Dec 2026: "no other party name should
   appear". The route passes `onlyCustomers` (the "Frontier Raas Group" members in
-  clusters.ts) to `process()`, which drops every other buyer from sales and
+  clusters.ts, minus Frontier Clotth House — owner, same day) to `process()`, which drops every other buyer from sales and
   returns; stock holds for anyone else show as "Other customer". Full version
   kept as git branch `backup/all-customers-2026-12-09` (tag
   `backup-all-customers-2026-12-09`). Undo: remove `onlyCustomers` in the route.
