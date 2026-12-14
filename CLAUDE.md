@@ -77,12 +77,20 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   template. At the time that was 574 + 2 sales rows (1,024 units, ₹49 L) and 62
   return rows. Their classification rules (§3) stay in place — to bring them
   back, remove `dropBrands` and restore the two `<option>`s in `#brand-filter`.
-- **Frontier Raas group only** — owner, 9 Dec 2026: "no other party name should
-  appear". The route passes `onlyCustomers` (the "Frontier Raas Group" members in
-  clusters.ts, minus Frontier Clotth House — owner, same day) to `process()`, which drops every other buyer from sales and
-  returns; stock holds for anyone else show as "Other customer". Full version
-  kept as git branch `backup/all-customers-2026-12-09` (tag
-  `backup-all-customers-2026-12-09`). Undo: remove `onlyCustomers` in the route.
+- **Who the screen shows is picked per browser** — owner, 10 Dec 2026: "show
+  the customer only their own stats". Hidden page **`/dashboard/setup`** (not
+  linked anywhere; Google sign-in + `MASTER_UNLOCK_CODE` if set) lists groups
+  and customers; the pick is saved in an httpOnly cookie `lens_scope`, signed
+  with `NEXTAUTH_SECRET` ([src/lib/scope-cookie.ts](src/lib/scope-cookie.ts),
+  API [src/app/api/scope/route.ts](src/app/api/scope/route.ts)). The dashboard
+  route passes the members to `process()` as `onlyCustomers` (everyone else
+  dropped from sales and returns, so their names never reach the page) and
+  stock holds for anyone else read "Other customer". **A browser never set up,
+  or with a tampered cookie, gets the default: Frontier Raas group minus
+  Frontier Clotth House** (owner, 9 Dec 2026) — never "everyone". "Show
+  everyone" is an explicit choice on the setup page. Rules in
+  [src/lib/scope.ts](src/lib/scope.ts); tested in `tests/scope.test.mjs`.
+  All-customers version before this: branch `backup/all-customers-2026-12-09`.
 - **`ORACLE_UPDATED` is ignored** — owner's instruction. It only covers ~Jul 2026
   onward; pointed at it, every return since 2021 was netted against four months
   of sales and 19 customers went negative (measured 11 Nov 2026).

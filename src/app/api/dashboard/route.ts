@@ -12,7 +12,8 @@ import { fetchDesignMap, designsConfigured } from "@/lib/designs";
 import { getStableDesignToken } from "@/lib/signing";
 import { clearDriveCache } from "@/lib/drive";
 import { fetchStockMap } from "@/lib/stock";
-import { ONLY_MEMBERS, scopeName } from "@/lib/scope";
+import { scopeNamer } from "@/lib/scope";
+import { SCOPE_COOKIE, decodeScope } from "@/lib/scope-cookie";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; 
@@ -64,10 +65,13 @@ export async function GET(req: NextRequest) {
       foldPartyAliases(retRows, force),
     ]);
 
-    // Frontier Raas group only (minus Clotth House) — see src/lib/scope.ts.
+    // Only the customers this browser was set up to show (/dashboard/setup) —
+    // see src/lib/scope.ts. null = everyone.
+    const members = decodeScope(req.cookies.get(SCOPE_COOKIE)?.value);
+    const scopeName = scopeNamer(members);
     const data = runProcessor(rows, returnRows, {
       dropBrands,
-      onlyCustomers: ONLY_MEMBERS,
+      ...(members ? { onlyCustomers: members } : {}),
     });
 
     const [designMap, { stock: stockMap, held: heldMap }, foldName] = await Promise.all([

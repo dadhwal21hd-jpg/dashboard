@@ -78,3 +78,36 @@ test("the page itself has no customer or group name written into it", () => {
   const found = others.filter((n) => page.includes(n.toUpperCase()));
   assert.deepEqual(found, []);
 });
+
+// Per-browser scope picked on /dashboard/setup — owner, 10 Dec 2026.
+globalThis.process.env.NEXTAUTH_SECRET ||= "test-secret";
+const { scopeNamer, DEFAULT_MEMBERS } = await import("../src/lib/scope.ts");
+const { encodeScope, decodeScope, readScope } = await import("../src/lib/scope-cookie.ts");
+
+test("a different pick shows only that customer", () => {
+  const buyers = [...ALLOWED, ...OUTSIDERS];
+  const sales = buyers.map((b, i) => sale(b, "G-SG.10026", String(100 + i), "8/Aug/2026"));
+  const returns = buyers.map((b, i) => ret(b, "G-SG.10026", String(300 + i), "20/Aug/2026"));
+  const data = process(sales, returns, { onlyCustomers: ["roop  kala"] });
+  const names = new Set([...data.raw, ...data.returns_raw].map((r) => r.c));
+  assert.deepEqual([...names], ["ROOP KALA"]);
+  const blob = JSON.stringify(data).toUpperCase();
+  for (const o of [...ALLOWED, ...OUTSIDERS.filter((o) => o !== "ROOP KALA")]) {
+    assert.ok(!blob.includes(o.toUpperCase()), `${o} leaked`);
+  }
+  const name = scopeNamer(["Roop Kala"]);
+  assert.equal(name("ROOP KALA"), "ROOP KALA");
+  assert.equal(name("FRONTIER RAAS (P) LTD"), OTHER_CUSTOMER);
+});
+
+test("saved scope: round trip, everyone, and a tampered or missing cookie falls back to the default", () => {
+  assert.deepEqual(decodeScope(encodeScope(["ROOP KALA"])), ["ROOP KALA"]);
+  assert.equal(decodeScope(encodeScope(null)), null);
+  assert.equal(scopeNamer(null)("ANYONE"), "ANYONE");
+  assert.deepEqual(decodeScope(undefined), DEFAULT_MEMBERS);
+  const good = encodeScope(["ROOP KALA"]);
+  const forged = Buffer.from(JSON.stringify("*")).toString("base64url") + good.slice(good.lastIndexOf("."));
+  assert.equal(readScope(forged), null);
+  assert.deepEqual(decodeScope(forged), DEFAULT_MEMBERS);
+  assert.deepEqual(decodeScope("garbage"), DEFAULT_MEMBERS);
+});
