@@ -263,7 +263,11 @@ interface ParsedRow {
 
 const SUBCUT_SAME: Record<string, string> = { AKE: "AK", SGO: "SG", LCO: "LC" };
 
-function extractRow(colMap: ColumnMap, r: SheetRow): ParsedRow {
+const descKey = (d: unknown) => String(d ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+
+/** `descBrand`: Item Description → brand, from sales rows that carry the
+ *  item-code list's brand — used for rows without a brand column (returns). */
+function extractRow(colMap: ColumnMap, r: SheetRow, descBrand?: Map<string, Brand>): ParsedRow {
   const qty   = parseQty(r[colMap.qty]);
   const price = parsePrice(r[colMap.price]);
   const cust  = (r[colMap.cust] || "Unknown").trim() || "Unknown";
@@ -285,13 +289,21 @@ function extractRow(colMap: ColumnMap, r: SheetRow): ParsedRow {
   const itemDesc = colMap.itemDesc ? r[colMap.itemDesc] : undefined;
   const design = colMap.design ? String(r[colMap.design] ?? "").trim() : "";
   const remarks = colMap.remarks ? String(r[colMap.remarks] ?? "").trim() : "";
-  const listed = colMap.brand ? VIEW_BRAND[String(r[colMap.brand] ?? "").trim().toUpperCase()] : undefined;
+  const listed = colMap.brand
+    ? VIEW_BRAND[String(r[colMap.brand] ?? "").trim().toUpperCase()]
+    : itemDesc !== undefined ? descBrand?.get(descKey(itemDesc)) : undefined;
   const brand = listed ?? classifyBrand(itemDesc, sn, { design, remarks });
 
   const code = design
     .replace(/(?:\s*(?:[[\]]\s*(?:SOLO|NK|WN)\s*[[\]]?|(?:SOLO|NK|WN)\s*[[\]]|SOLO))+\s*$/i, "")
     .trim();
-  if (brand === "labotanica") {
+  if (brand === "rstudio" && /KURTI/i.test(itemDesc ?? "")) {
+    // R-Studio kurtis (owner, 14 Dec 2026): own sub cut; the full design code
+    // is the style, as for fabric/suits — "K-NR001" parsed alone is "NR001",
+    // which is also a gown (G-TSH.NR001).
+    sn = code || "Unknown";
+    sc = "KURTI";
+  } else if (brand === "labotanica") {
     sn = code || "Unknown";
     sc = fabricName(itemDesc);
   } else if (brand === "unstitched") {
@@ -323,6 +335,17 @@ export function process(
     ? detectColumns(Object.keys(returnRowsIn[0]), "Goods Return sheet")
     : null;
 
+  // Returns carry no brand column: each takes the brand its Item Description
+  // has in sales (one item code per description, checked 14 Dec 2026), so a
+  // return and its sale get the same brand, style and sub cut.
+  const descBrand = new Map<string, Brand>();
+  if (colMap.brand && colMap.itemDesc) {
+    for (const r of rowsIn) {
+      const b = VIEW_BRAND[String(r[colMap.brand] ?? "").trim().toUpperCase()];
+      if (b) descBrand.set(descKey(r[colMap.itemDesc]), b);
+    }
+  }
+
   // dropBrands: gone from sales AND returns, everywhere. skipReturnBrands: returns only.
   const drop = new Set(opts.dropBrands ?? []);
   const skipRet = new Set([...(opts.skipReturnBrands ?? []), ...drop]);
@@ -335,7 +358,7 @@ export function process(
   let returnRows = returnsColMap
     ? returnRowsIn.filter((r) => !isExcludedBuyer(r[returnsColMap.cust]) &&
         !(only && !only.has(onlyKey(r[returnsColMap.cust]))) &&
-        !(skipRet.size && skipRet.has(extractRow(returnsColMap, r).brand)))
+        !(skipRet.size && skipRet.has(extractRow(returnsColMap, r, descBrand).brand)))
     : returnRowsIn;
 
   const nameKey = (s: unknown) => String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
@@ -438,7 +461,7 @@ export function process(
   const returns: RawRow[] = [];
   if (returnsColMap) {
     for (const r of returnRows) {
-      const { cust, sc, sn, qty, price, date, brand } = extractRow(returnsColMap, r);
+      const { cust, sc, sn, qty, price, date, brand } = extractRow(returnsColMap, r, descBrand);
       const rev = qty * price;
       totalQty -= qty;
       totalRev -= rev;
@@ -655,8 +678,11 @@ export function process(
 
   let dateRange = "";
   if (allDates.length) {
-    const mn = new Date(Math.min(...allDates.map((d) => d.getTime())));
-    const mx = new Date(Math.max(...allDates.map((d) => d.getTime())));
+    // A loop, not Math.min(...dates): spreading ~150k dates overflows the stack.
+    let lo = Infinity, hi = -Infinity;
+    for (const d of allDates) { const t = d.getTime(); if (t < lo) lo = t; if (t > hi) hi = t; }
+    const mn = new Date(lo);
+    const mx = new Date(hi);
     const fmt = (d: Date) =>
       `${monthNames[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
     dateRange = `${fmt(mn)} – ${fmt(mx)}`;

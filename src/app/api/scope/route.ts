@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
   // Default action: the choices.
   // Same sales source and brands as the dashboard route, so every customer it
   // could show is listed here.
-  const dropBrands: Brand[] = ["labotanica", "unstitched"];
+  const dropBrands: Brand[] = []; // all brands shown — owner, 14 Dec 2026
   const [{ rows: s }, { rows: r }] = await Promise.all([
     salesFromSupabase() ? fetchBrandedSales(false, viewBrandNames(dropBrands)) : fetchSheetRows(false),
     fetchReturnsRows(false),

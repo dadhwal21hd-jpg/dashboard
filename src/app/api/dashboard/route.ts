@@ -49,9 +49,9 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Fabric (Labotanica) and suits (Unstitched) are off for now — owner, 11 Nov 2026.
-    // Their classification rules stay in classifyBrand(); empty this to bring them back.
-    const dropBrands: Brand[] = ["labotanica", "unstitched"];
+    // Fabric (Labotanica) and suits (Unstitched) were off 11 Nov – 14 Dec 2026; list a brand here to switch it off again.
+    // It is dropped from sales and returns, and left out of the Supabase read.
+    const dropBrands: Brand[] = []; // all brands shown — owner, 14 Dec 2026
 
     // Sales: the DASH sheet tab, or — with SALES_SOURCE=supabase — the Oracle
     // ledger views in Supabase (owner, 14 Dec 2026). Returns stay on the sheet

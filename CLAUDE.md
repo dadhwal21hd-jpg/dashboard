@@ -70,13 +70,13 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
 | Stock on hand | Supabase `stock_available`, `kk_stock_available` | same |
 | Design photos | separate catalogue sheets + Drive | `GOOGLE_DESIGNS_*` |
 
-- **Labotanica (fabric) and Unstitched (suits) are switched off** — owner, 11 Nov
-  2026. The route passes `dropBrands: ["labotanica","unstitched"]` to `process()`,
-  which drops those rows from sales *and* returns at ingestion (gone from every
-  total, customer and tab); their brand-filter options are removed from the
-  template. At the time that was 574 + 2 sales rows (1,024 units, ₹49 L) and 62
-  return rows. Their classification rules (§3) stay in place — to bring them
-  back, remove `dropBrands` and restore the two `<option>`s in `#brand-filter`.
+- **All brands are shown** — owner, 14 Dec 2026 (Labotanica fabric and
+  Unstitched suits were switched off 11 Nov – 14 Dec). `dropBrands` in the
+  dashboard route and the setup route is `[]`; list a brand there to switch it
+  off again (it is dropped from sales and returns, and left out of the
+  Supabase read). Measured 14 Dec with everyone in scope: 150,375 lines, read
+  13 s; DATA 24 MB (1.44 MB brotli) — the Frontier default is 2.8 MB / 167 KB.
+  On brand "All", units add fabric metres (570,767) to pieces — expected.
 - **Who the screen shows is picked per browser** — owner, 10 Dec 2026: "show
   the customer only their own stats". Hidden page **`/dashboard/setup`** (not
   linked anywhere; Google sign-in + `MASTER_UNLOCK_CODE` if set) lists groups
@@ -227,6 +227,15 @@ a small clean window is not proof a rule is right.
   ("CRAPE PURE"). Style keeps the **full design code** (`E-19551G`, `1360`) —
   stripping the prefix would make 3 fabric codes (9033, 9101, 9124) equal real
   gown styles and mix up stock and photos.
+- **R-Studio kurtis** (Item Description contains KURTI, brand R-Studio — item
+  code 7 "CRAPE/ S KURTI H/W"): sub cut **KURTI**, style = full design code
+  (`K-NR109`, `G-R1.K057`) — owner, 14 Dec 2026. Parsed like gowns they'd
+  clash with gown styles (`K-NR001` → NR001 = G-TSH.NR001) and most landed in
+  sub cut "Unknown". La Botanica kurtis (codes 2581, 226) stay fabric.
+- **Returns take their brand from sales**: the returns sheet has no brand
+  column, so with Supabase sales each return gets the brand its Item
+  Description carries in sales (`descBrand` in `process()`; one item code per
+  description, checked 14 Dec 2026 — every return description matched).
 - **Trailing `SOLO`, `[NK]`, `[WN]` tags are dropped** from suit/fabric codes
   (`E-21311B [SOLO]` → `E-21311B`), tolerating typos (`[NK[`, `NK]`). Gown codes
   untouched.
