@@ -46,13 +46,16 @@ async function readAll<T>(
   { filter = "", concurrency = CONCURRENCY }: { filter?: string; concurrency?: number } = {},
 ): Promise<T[]> {
   const { base, headers } = creds();
+  // Only the first page asks for the row total: counting re-reads the whole
+  // table/view, and on every page it doubled the database's work.
   const page = async (offset: number) => {
     const url = `${base}/rest/v1/${table}?select=${select}${filter}&order=${order}&limit=${PAGE}&offset=${offset}`;
-    let res = await fetch(url, { headers: { ...headers, Prefer: "count=exact" }, cache: "no-store" });
+    const init = { headers: offset === 0 ? { ...headers, Prefer: "count=exact" } : headers, cache: "no-store" as const };
+    let res = await fetch(url, init);
     if (res.status >= 500) {
       // Usually a statement timeout while the database is busy — one more try.
       await new Promise((r) => setTimeout(r, 1500));
-      res = await fetch(url, { headers: { ...headers, Prefer: "count=exact" }, cache: "no-store" });
+      res = await fetch(url, init);
     }
     if (!res.ok) throw new Error(`${table} read failed: ${res.status} ${await res.text()}`);
     const total = Number((res.headers.get("content-range") || "").split("/")[1]);
@@ -138,6 +141,7 @@ export async function partyNameFolder(force = false): Promise<(name: string) => 
 // ── Row shaping ─────────────────────────────────────────────────────────────
 
 interface BillLine {
+  line_key: string;
   Item_Description: string | null; Design: string | null; Buyer_Name: string | null;
   Bill_No: string | null; Bill_Dt: string | null; Remarks: string | null;
   Quantity: number | string | null; SP: number | string | null; brand: string | null;
@@ -161,13 +165,70 @@ let lastGoodReturns: Entry | null = null;
 
 const fresh = (e: Entry | null) => !!e && Date.now() - e.fetchedAt < CACHE_TTL_MS;
 
-// The branded views look each line's brand up on every request (a join over
-// Oracle's whole gown report), so a page costs ~0.7 s of database time and
-// more than ~8 pages at once hit Supabase's statement timeout (measured
-// 14 Dec 2026: 10 at once failed, 8 didn't; both views at 6 each failed).
-// So the two views are read one after the other, 6 pages at a time.
-const VIEW_CONCURRENCY = 6;
+// How the two views are read (measured 14 Dec 2026, 80k lines): "skip N rows"
+// paging got slower the deeper it went (~1 s a page at 60k, timeouts with
+// several at once) — 26-29 s for a full read. Instead each view is cut into
+// one window per financial year, and each window is read "after the last
+// line_key seen", which costs ~0.35 s a page at any depth. Windows run 6 at
+// a time.
+const WINDOW_CONCURRENCY = 6;
 const SALES_COLS = "line_key,Item_Description,Design,Buyer_Name,Bill_No,Bill_Dt,Remarks,Quantity,SP,brand";
+
+async function getJSON<T>(url: string, init: RequestInit): Promise<{ rows: T[]; res: Response }> {
+  let res = await fetch(url, init);
+  if (res.status >= 500) {
+    // Usually a statement timeout while the database is busy — one more try.
+    await new Promise((r) => setTimeout(r, 1500));
+    res = await fetch(url, init);
+  }
+  if (!res.ok) throw new Error(`${url.split("?")[0].split("/").pop()} read failed: ${res.status} ${await res.text()}`);
+  return { rows: (await res.json()) as T[], res };
+}
+
+/** All rows of a view matching `conds` (PostgREST conditions, ANDed), read in
+ *  one window per financial year, each window paged by line_key. Checks the
+ *  total against the view's own count, so a short read throws. */
+async function readViewByYear(view: string, conds: string[]): Promise<BillLine[]> {
+  const { base, headers } = creds();
+  const init = { headers, cache: "no-store" as const };
+  const where = (extra: string[]) => {
+    const all = [...conds, ...extra].filter(Boolean);
+    return all.length ? `&and=(${all.join(",")})` : "";
+  };
+
+  const fyStart = (y: number) => `${y}-04-01`;
+  const now = new Date();
+  const lastFy = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  const windows: string[][] = [["or(Bill_Dt.is.null,Bill_Dt.lt.2021-04-01)"]];
+  for (let y = 2021; y < lastFy; y++) windows.push([`Bill_Dt.gte.${fyStart(y)}`, `Bill_Dt.lt.${fyStart(y + 1)}`]);
+  windows.push([`Bill_Dt.gte.${fyStart(lastFy)}`]);
+
+  const readWindow = async (w: string[]) => {
+    const out: BillLine[] = [];
+    let after = "";
+    for (;;) {
+      const key = after ? `&line_key=gt.${encodeURIComponent(after)}` : "";
+      const { rows } = await getJSON<BillLine>(
+        `${base}/rest/v1/${view}?select=${SALES_COLS}${where(w)}${key}&order=line_key&limit=${PAGE}`, init);
+      out.push(...rows);
+      if (rows.length < PAGE) return out;
+      after = rows[rows.length - 1].line_key;
+    }
+  };
+
+  const countP = getJSON<unknown>(`${base}/rest/v1/${view}?select=line_key${where([])}&limit=1`,
+    { ...init, headers: { ...headers, Prefer: "count=exact" } });
+  const parts: BillLine[][] = new Array(windows.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(WINDOW_CONCURRENCY, windows.length) }, async () => {
+    while (next < windows.length) { const i = next++; parts[i] = await readWindow(windows[i]); }
+  }));
+  const rows = parts.flat();
+  const total = Number(((await countP).res.headers.get("content-range") || "").split("/")[1]);
+  // Lines can be added during the read; FEWER than the count is the bug.
+  if (!Number.isFinite(total) || rows.length < total) throw new Error(`${view}: read ${rows.length} of ${total} rows`);
+  return rows;
+}
 
 /** Every sales line: the live ledger plus the removed-lines table (which holds
  *  the DASH history). Names are NOT folded here — the route folds them, same
@@ -179,15 +240,16 @@ export async function fetchBrandedSales(
 ): Promise<{ rows: SheetRow[]; fetchedAt: number; fromCache: boolean }> {
   if (!force && salesCache && fresh(salesCache)) return { ...salesCache, fromCache: true };
 
-  const notIn = skipBrands.length
-    ? `&or=(brand.is.null,brand.not.in.(${skipBrands.map((b) => `"${b}"`).join(",")}))`
+  const brandCond = skipBrands.length
+    ? `or(brand.is.null,brand.not.in.(${skipBrands.map((b) => `"${b}"`).join(",")}))`
     : "";
-  const opts = { concurrency: VIEW_CONCURRENCY };
   try {
-    const live = await readAll<BillLine>("oracle_bill_lines_branded", SALES_COLS, "line_key", { ...opts, filter: notIn });
     // replaced_at: a DASH line whose bill later came from the API — the API
     // copy counts, this one doesn't (WIP_HEART's rule).
-    const gone = await readAll<BillLine>("oracle_gone_lines_branded", SALES_COLS, "line_key", { ...opts, filter: `&replaced_at=is.null${notIn}` });
+    const [live, gone] = await Promise.all([
+      readViewByYear("oracle_bill_lines_branded", [brandCond]),
+      readViewByYear("oracle_gone_lines_branded", [brandCond, "replaced_at.is.null"]),
+    ]);
     const rows: SheetRow[] = [...live, ...gone].map((l) => ({
       "Item Description": s(l.Item_Description),
       "Design": s(l.Design),

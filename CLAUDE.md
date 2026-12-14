@@ -126,12 +126,19 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   fall back to `classifyBrand()`.
 - The switched-off brands (RAAS-2, SAARR, LA BOTANICA-T) are filtered out in the
   database (`viewBrandNames(dropBrands)`) to keep the read short.
-- **Speed:** the views first re-derived the item-code lookup over Oracle's
-  whole gown report on every request (32k rows = 14 s; more than ~8 pages at
-  once hit the statement timeout). WIP_HEART fixed that 14 Dec (views read the
-  item code stored on each line, backend e2cc2ab): same 32k rows = 6–7 s. The
-  reader still goes one view after the other, 6 pages at a time, one retry per
-  page — re-measure after the FY23-26 load (~80k rows) before loosening it.
+- **Speed:** the views first re-derived the item-code lookup on every request;
+  WIP_HEART fixed that 14 Dec (backend e2cc2ab). With 80k lines, "skip N rows"
+  paging still took 26-29 s (pages slow down with depth, timeouts when several
+  ran at once) — so `readViewByYear()` reads one window per financial year,
+  each paged "after the last line_key", 6 windows at a time, and checks the
+  total against the view's count (a short read throws). Measured 14 Dec:
+  80,473 lines in 6.6-8.3 s. Never ask for `count=exact` on every page.
+- **Differences vs the DASH sheet (measured 14 Dec 2026, gown brands):**
+  FY23-24 +633 pcs, FY24-25 +268 — Oracle's item-code list files
+  "CRAPE/ S KURTI H/W" (kurtis) and "FABRIC UNSTICHED SAARI" under R STUDIO,
+  while the sheet path's description rules call them fabric and drop them.
+  FY25-26 −141 — about 195 pcs on internal bills (Ankur Ji 156, Kriti Madam
+  House 24, …) are in DASH but not in Oracle's copy.
 - Small known differences vs the sheet: FY21-23 has no DUPATTA / BELT GOWN /
   ONLY GOWN SHIRT / SAMPLE / kurti / potli lines (owner copied gowns only, on
   purpose). Bill 215, 24 Sep 2026, Prakash Ji had SP 0 on 6 gowns — filled
