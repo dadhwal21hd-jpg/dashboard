@@ -6,8 +6,8 @@ import { brotliCompress, gzip, constants as zlibConstants } from "node:zlib";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { fetchSheetRows, fetchReturnsRows } from "@/lib/sheets";
-import { foldPartyAliases, partyNameFolder } from "@/lib/oracle";
-import { process as runProcessor } from "@/lib/processor";
+import { foldPartyAliases, partyNameFolder, fetchBrandedSales, salesFromSupabase } from "@/lib/oracle";
+import { process as runProcessor, viewBrandNames, type Brand } from "@/lib/processor";
 import { fetchDesignMap, designsConfigured } from "@/lib/designs";
 import { getStableDesignToken } from "@/lib/signing";
 import { clearDriveCache } from "@/lib/drive";
@@ -48,10 +48,15 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Sales and returns both come from the Google Sheet (owner's call, Nov 2026).
-    // Buyer spellings are still merged through Supabase's party_aliases.
+    // Fabric (Labotanica) and suits (Unstitched) are off for now — owner, 11 Nov 2026.
+    // Their classification rules stay in classifyBrand(); empty this to bring them back.
+    const dropBrands: Brand[] = ["labotanica", "unstitched"];
+
+    // Sales: the DASH sheet tab, or — with SALES_SOURCE=supabase — the Oracle
+    // ledger views in Supabase (owner, 14 Dec 2026). Returns stay on the sheet
+    // either way. Buyer spellings are merged through party_aliases.
     const [{ rows: salesRows, fetchedAt, fromCache }, { rows: retRows }] = await Promise.all([
-      fetchSheetRows(force),
+      salesFromSupabase() ? fetchBrandedSales(force, viewBrandNames(dropBrands)) : fetchSheetRows(force),
       fetchReturnsRows(force),
     ]);
     const [rows, returnRows] = await Promise.all([
@@ -59,11 +64,9 @@ export async function GET(req: NextRequest) {
       foldPartyAliases(retRows, force),
     ]);
 
-    // Fabric (Labotanica) and suits (Unstitched) are off for now — owner, 11 Nov 2026.
-    // Their classification rules stay in classifyBrand(); delete this to bring them back.
     // Frontier Raas group only (minus Clotth House) — see src/lib/scope.ts.
     const data = runProcessor(rows, returnRows, {
-      dropBrands: ["labotanica", "unstitched"],
+      dropBrands,
       onlyCustomers: ONLY_MEMBERS,
     });
 

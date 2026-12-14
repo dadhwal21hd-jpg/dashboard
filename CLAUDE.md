@@ -52,14 +52,19 @@ Google Sheet  DASH (sales) + GOODS_RETURN (returns)
 
 ---
 
-## 2. Where the data comes from (as of 11 Nov 2026)
+## 2. Where the data comes from (as of 14 Dec 2026)
 
-**Owner's decision (Nov 2026): sales AND returns come from the Google Sheet, not
-Supabase.** Keep it that way until the owner says otherwise.
+**Owner's decision (14 Dec 2026): sales move to Supabase; returns stay on the
+sheet.** The switch is `SALES_SOURCE` — `supabase` reads the views below,
+anything else (the default) still reads the DASH tab. The switch only exists
+in code deployed after 14 Dec 2026 (the route before that never read it). Owner said: not before
+15 Dec morning, after he has checked the overnight load of FY23-24 → FY25-26.
+Returns move to `oracle_gr_report` only once its uploader refreshes it daily
+(it stopped at 8 Dec 2026).
 
 | What | Source | Setting |
 |---|---|---|
-| Sales | Sheet tab **`DASH`** | `GOOGLE_SHEET_ID`, `GOOGLE_SHEET_RANGE=DASH` |
+| Sales | Supabase **`oracle_bill_lines_branded` + `oracle_gone_lines_branded`** (`SALES_SOURCE=supabase`), else sheet tab **`DASH`** | `PROJECT_URL`, `ANON_KEY` / `GOOGLE_SHEET_ID`, `GOOGLE_SHEET_RANGE=DASH` |
 | Goods Returns | Sheet tab **`GOODS_RETURN`** | `GOOGLE_RETURNS_RANGE=GOODS_RETURN` |
 | Buyer-name merging | Supabase `party_aliases` | `PROJECT_URL`, `ANON_KEY` |
 | Stock on hand | Supabase `stock_available`, `kk_stock_available` | same |
@@ -94,21 +99,42 @@ Supabase.** Keep it that way until the owner says otherwise.
 - `src/lib/sheets.ts` matches columns by fuzzy header (`NEEDED` alias map in
   processor.ts) — add an alias rather than asking for a sheet rename.
 
-**Dormant Supabase sales/returns path** (kept, not called by the route):
-`fetchOracleSales` / `fetchOracleReturns` / `fetchOracleHistory` /
-`fetchDashSales` / `useDashSales` in [src/lib/oracle.ts](src/lib/oracle.ts) read
-`oracle_bill_lines` (ledger from 1 Apr 2026) and `oracle_gr_report`. Rules for
-that data if it's ever switched back:
-- Price is `SP`; `BP` is empty on API lines.
-- Never drop a line because `gone_since` is set — the piece left, it's sold.
-- `oracle_gr_report` is emptied and reloaded twice a day; a read under 300 rows
-  or under half the last good one keeps the previous figures.
-- A bill is Bill_No + Bill_Dt + buyer; bill numbers repeat across Oracle's books.
-- While sales are gowns-only, pass `skipReturnBrands: ["unstitched","labotanica"]`
-  to `process()` so suit/fabric returns don't net against sales never loaded
-  (Nov 2026: 13 customers negative, 2,778 pcs / ₹91 L — user-confirmed). With
-  DASH + GOODS_RETURN it makes no difference (only ~62 fabric return rows), so
-  the route doesn't pass it.
+**Supabase sales** (`fetchBrandedSales()` in [src/lib/oracle.ts](src/lib/oracle.ts)):
+- `oracle_bill_lines_branded` = what Oracle's API sends today;
+  `oracle_gone_lines_branded` = lines Oracle removed (`source` api / gown_sheet)
+  plus the DASH history (`source` dash). Together: 1 Apr 2021 → today. The
+  FY23-24 → FY25-26 lines are copied into `oracle_bill_lines` by WIP_HEART's
+  feed (first load 14 Dec 2026 23:15 IST, then every Monday night) — before
+  that load those three years are empty.
+- A line is never in both views (WIP_HEART bug fixed 14 Dec, commit 9e9d337) —
+  the owner said the dashboard needs no dedupe of its own.
+- Skip removed lines with `replaced_at` set: their bill later arrived from the
+  API and that copy counts (40 such lines on 14 Dec).
+- Price is `SP` (fed to the processor as "BP"); `BP` is empty on API lines.
+  Never drop a line because `gone_since` is set — it left the building, it's sold.
+- Brand comes from the views' `brand` column (Om's item-code list in
+  `item_code_brands` — change brands there, never in code), mapped in
+  `VIEW_BRAND` (processor.ts). Brands not in that map (SAFAA, ESPANA, blank)
+  fall back to `classifyBrand()`.
+- The switched-off brands (RAAS-2, SAARR, LA BOTANICA-T) are filtered out in the
+  database (`viewBrandNames(dropBrands)`) to keep the read short.
+- **Speed:** the views first re-derived the item-code lookup over Oracle's
+  whole gown report on every request (32k rows = 14 s; more than ~8 pages at
+  once hit the statement timeout). WIP_HEART fixed that 14 Dec (views read the
+  item code stored on each line, backend e2cc2ab): same 32k rows = 6–7 s. The
+  reader still goes one view after the other, 6 pages at a time, one retry per
+  page — re-measure after the FY23-26 load (~80k rows) before loosening it.
+- Small known differences vs the sheet: FY21-23 has no DUPATTA / BELT GOWN /
+  ONLY GOWN SHIRT / SAMPLE / kurti / potli lines (owner copied gowns only, on
+  purpose). Bill 215, 24 Sep 2026, Prakash Ji had SP 0 on 6 gowns — filled
+  from DASH at source 14 Dec (₹1,88,994). The ~25 lines still at ₹0 are
+  internal bills (Kriti Madam House, Jyoti Mam House, Raja Sir, Change
+  Barcode) — ₹0 is correct there.
+
+**Dormant Supabase returns path:** `fetchOracleReturns()` reads
+`oracle_gr_report`, which is emptied and reloaded twice a day — a read under
+300 rows or under half the last good one keeps the previous figures. A bill is
+Bill_No + Bill_Dt + buyer; bill numbers repeat across Oracle's books.
 
 ---
 
@@ -158,7 +184,11 @@ that data if it's ever switched back:
 
 ### Brands — `classifyBrand()` in processor.ts, stored as `RawRow.br`
 Item Description is ground truth; checked in this order:
-1. Contains `GOWN` → **KK** if it starts "KK", else **R-Studio**.
+1. Contains `GOWN` → **Raani by Raja** if it contains "RAANI BY RAJA" (the
+   website brand's own bill series — owner, 14 Dec 2026; its pieces still come
+   off R-Studio's stock), else **KK** if it starts "KK", else **R-Studio**.
+   (Supabase sales carry their own brand column — see §2 — this rule still
+   brands the returns sheet and the DASH tab.)
 2. `DUPATTA…` → `other` (shown as Unclassified, deliberately not guessed).
 3. Starts `SAAR`/`RAAS`, or design prefix **`E-`** → **Unstitched** (suits). "E- is
    all RAAS". Checked before the remarks test: RAAS lines carry "FABRIC …"

@@ -101,6 +101,7 @@ select:focus,input:focus{outline:none;border-color:var(--accent);}
 .bc{background:#e6f4f1;color:#2a8a72;border:1px solid #b0ddd4;}
 .bb{background:#e8eef7;color:#4a6fa5;border:1px solid #baccdf;}
 .bp{background:#f1eaf7;color:#7a5195;border:1px solid #d9c8e8;}
+.bk{background:#fbeaf2;color:#a8457a;border:1px solid #ecc3d8;}
 
 /* ─── TREND ──────────────────────────────────────────────────────── */
 .trend-chart{height:180px;width:100%;margin-top:4px;}
@@ -1055,10 +1056,11 @@ body.cmp-on .cmp-na{display:block;}
     <div class="gf-sep"></div>
 
     <label class="gf-field gf-brand"><span class="filter-label">🏷️ Brand:</span>
-    <select id="brand-filter" onchange="applyGlobalFilter()" title="Item Description: GOWN = R-Studio · KK GOWN = KK">
+    <select id="brand-filter" onchange="applyGlobalFilter()" title="Brand from the item-code list · KK GOWN = KK · GOWN RAANI BY RAJA = Raani by Raja">
       <option value="all">All Brands</option>
       <option value="kk">KK</option>
       <option value="rstudio">R-Studio</option>
+      <option value="raani">Raani by Raja</option>
       <!-- Labotanica (fabric) and Unstitched (suits) are switched off server-side for now; see CLAUDE.md §2 -->
       <option value="other">Unclassified</option>
     </select></label>
@@ -1386,7 +1388,7 @@ let DATE_TO   = null;
 let activeCustRow = null;
 let FILTER_MIN_QTY = 0, FILTER_MAX_QTY = Infinity;
 let FILTER_MIN_PRICE = 0, FILTER_MAX_PRICE = Infinity;
-let BRAND_FILTER = 'all'; // 'all' | 'kk' | 'rstudio' | 'labotanica' | 'unstitched' | 'other'
+let BRAND_FILTER = 'all'; // 'all' | 'kk' | 'rstudio' | 'raani' | 'labotanica' | 'unstitched' | 'other'
 let _FA = null;          // cached filteredAnalytics result
 let _globalStyleMap = null;
 let _curSC = null, _curSCData = null;
@@ -1635,10 +1637,10 @@ function requestCustomerUnlock(custName) {
 // caught immediately — don't trust a small window to represent the whole
 // history's edge cases again.
 // ══════════════════════════════════════════════════════════════
-const BRAND_LABEL = { kk: 'KK', rstudio: 'R-Studio', labotanica: 'Labotanica', unstitched: 'Unstitched', other: 'Unclassified', unknown: 'Unclassified' };
-const BRAND_BADGE_CLASS = { kk: 'bg', rstudio: 'bb', labotanica: 'bc', unstitched: 'bp', other: 'br', unknown: 'br' };
+const BRAND_LABEL = { kk: 'KK', rstudio: 'R-Studio', raani: 'Raani by Raja', labotanica: 'Labotanica', unstitched: 'Unstitched', other: 'Unclassified', unknown: 'Unclassified' };
+const BRAND_BADGE_CLASS = { kk: 'bg', rstudio: 'bb', raani: 'bk', labotanica: 'bc', unstitched: 'bp', other: 'br', unknown: 'br' };
 // Display order everywhere brands are listed together.
-const BRAND_ORDER = ['rstudio', 'kk', 'labotanica', 'unstitched', 'other'];
+const BRAND_ORDER = ['rstudio', 'kk', 'raani', 'labotanica', 'unstitched', 'other'];
 
 /** Brand for one raw row — just reads the server-computed r.br. */
 function rowBrand(r) {

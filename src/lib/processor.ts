@@ -146,6 +146,7 @@ const SUBCUT_ALIASES    = ["sub cut style", "sub_cut_style", "subcut", "cut styl
 const DESIGN_ALIASES    = ["design"];
 const ITEM_DESC_ALIASES = ["item description", "item_description"];
 const REMARKS_ALIASES   = ["remarks"];
+const BRAND_ALIASES     = ["brand"];
 
 interface ColumnMap {
   qty: string;
@@ -157,6 +158,7 @@ interface ColumnMap {
   design?: string;
   itemDesc?: string;
   remarks?: string;
+  brand?: string;
 }
 
 function detectColumns(headers: string[], sourceLabel: string): ColumnMap {
@@ -180,6 +182,7 @@ function detectColumns(headers: string[], sourceLabel: string): ColumnMap {
   for (const c of DESIGN_ALIASES)    if (c in headersLower) { colMap.design   = headersLower[c]; break; }
   for (const c of ITEM_DESC_ALIASES) if (c in headersLower) { colMap.itemDesc = headersLower[c]; break; }
   for (const c of REMARKS_ALIASES)   if (c in headersLower) { colMap.remarks  = headersLower[c]; break; }
+  for (const c of BRAND_ALIASES)     if (c in headersLower) { colMap.brand    = headersLower[c]; break; }
 
   if (!colMap.style && !colMap.design) {
     throw new Error(
@@ -190,7 +193,25 @@ function detectColumns(headers: string[], sourceLabel: string): ColumnMap {
   return colMap as ColumnMap;
 }
 
-export type Brand = "kk" | "rstudio" | "labotanica" | "unstitched" | "other" | "unknown";
+export type Brand = "kk" | "rstudio" | "raani" | "labotanica" | "unstitched" | "other" | "unknown";
+
+/** Brand names as Supabase's *_branded views give them (Om's item-code list)
+ *  → ours. A view brand not listed here (SAFAA, ESPANA, blank) falls back to
+ *  classifyBrand()'s description rules. */
+const VIEW_BRAND: Record<string, Brand> = {
+  "KK": "kk",
+  "R STUDIO": "rstudio",
+  "RANIBYRAJA": "raani",
+  "RAAS-2": "unstitched",
+  "SAARR": "unstitched",
+  "LA BOTANICA-T": "labotanica",
+};
+
+/** The view brand names that map to any of `brands` — for leaving them out of
+ *  the Supabase read. */
+export function viewBrandNames(brands: Brand[]): string[] {
+  return Object.entries(VIEW_BRAND).filter(([, b]) => brands.includes(b)).map(([n]) => n);
+}
 
 export function classifyBrand(
   itemDesc: string | undefined,
@@ -200,7 +221,10 @@ export function classifyBrand(
   if (itemDesc !== undefined) {
     const d = itemDesc.trim().toUpperCase();
     if (!d) return "unknown";
-    if (d.includes("GOWN")) return d.startsWith("KK") ? "kk" : "rstudio";
+    if (d.includes("GOWN")) {
+      if (d.includes("RAANI BY RAJA")) return "raani"; // "GOWN RAANI BY RAJA"
+      return d.startsWith("KK") ? "kk" : "rstudio";
+    }
     if (d.startsWith("DUPATTA")) return "other";           
 
     const design = (ctx.design ?? "").trim();
@@ -261,7 +285,8 @@ function extractRow(colMap: ColumnMap, r: SheetRow): ParsedRow {
   const itemDesc = colMap.itemDesc ? r[colMap.itemDesc] : undefined;
   const design = colMap.design ? String(r[colMap.design] ?? "").trim() : "";
   const remarks = colMap.remarks ? String(r[colMap.remarks] ?? "").trim() : "";
-  const brand = classifyBrand(itemDesc, sn, { design, remarks });
+  const listed = colMap.brand ? VIEW_BRAND[String(r[colMap.brand] ?? "").trim().toUpperCase()] : undefined;
+  const brand = listed ?? classifyBrand(itemDesc, sn, { design, remarks });
 
   const code = design
     .replace(/(?:\s*(?:[[\]]\s*(?:SOLO|NK|WN)\s*[[\]]?|(?:SOLO|NK|WN)\s*[[\]]|SOLO))+\s*$/i, "")
