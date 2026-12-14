@@ -57,8 +57,11 @@ Google Sheet  DASH (sales) + GOODS_RETURN (returns)
 **Owner's decision (14 Dec 2026): sales move to Supabase; returns stay on the
 sheet.** The switch is `SALES_SOURCE` — `supabase` reads the views below,
 anything else (the default) still reads the DASH tab. The switch only exists
-in code deployed after 14 Dec 2026 (the route before that never read it). Owner said: not before
-15 Dec morning, after he has checked the overnight load of FY23-24 → FY25-26.
+in code deployed after 14 Dec 2026 (the route before that never read it).
+**Live since 14 Dec 2026**: Vercel already had `SALES_SOURCE=supabase`, and
+WIP_HEART loaded FY23-24 → FY25-26 (106,594 lines) the same afternoon.
+Internal bills Oracle never held were copied in from DASH (218 pcs), and every
+DASH-filled line carries DASH's real design code (no `DASH.<style>`).
 Returns move to `oracle_gr_report` only once its uploader refreshes it daily
 (it stopped at 8 Dec 2026).
 
