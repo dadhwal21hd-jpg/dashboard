@@ -13,6 +13,8 @@ export default function DashboardPage() {
   const [status, setStatus] = useState<Status>("loading");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [lastRefresh, setLastRefresh] = useState<number>(() => Date.now());
+  // Set by the Refresh button: the next load asks the server to re-read its sources.
+  const forceNext = useRef(false);
 
   // Redirect to /login if not signed in
   useEffect(() => {
@@ -30,7 +32,9 @@ export default function DashboardPage() {
       setStatus("loading");
       setErrorMsg("");
       try {
-        const url = `/api/dashboard${lastRefresh ? `?t=${lastRefresh}` : ""}`;
+        const force = forceNext.current;
+        forceNext.current = false;
+        const url = `/api/dashboard?t=${lastRefresh}${force ? "&refresh=1" : ""}`;
         const res = await fetch(url, { cache: "no-store" });
         if (!res.ok) {
           let msg = `HTTP ${res.status}`;
@@ -62,9 +66,10 @@ export default function DashboardPage() {
     };
   }, [authStatus, lastRefresh]);
 
-  const handleRefresh = async () => {
-    // Bust the server cache too
-    await fetch("/api/dashboard?refresh=1", { cache: "no-store" }).catch(() => {});
+  // One request: the load itself carries refresh=1 (it used to fetch the
+  // whole dashboard with refresh=1, throw it away, then fetch it again).
+  const handleRefresh = () => {
+    forceNext.current = true;
     setLastRefresh(Date.now());
   };
 

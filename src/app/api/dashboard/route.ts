@@ -21,10 +21,17 @@ export const maxDuration = 60;
 const brotli = promisify(brotliCompress);
 const gz = promisify(gzip);
 
-async function encodeFor(req: NextRequest, body: string): Promise<{ data: Uint8Array<ArrayBuffer> | string; encoding?: string }> {
+type Encoded = { data: Uint8Array<ArrayBuffer> | string; encoding?: string };
+
+function encodingFor(req: NextRequest): "br" | "gzip" | "" {
   const accept = req.headers.get("accept-encoding") ?? "";
+  return /\bbr\b/.test(accept) ? "br" : /\bgzip\b/.test(accept) ? "gzip" : "";
+}
+
+async function encodeFor(req: NextRequest, body: string): Promise<Encoded> {
+  const enc = encodingFor(req);
   const buf = Buffer.from(body);
-  if (/\bbr\b/.test(accept)) {
+  if (enc === "br") {
     const data = await brotli(buf, {
       params: {
         [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
@@ -33,8 +40,36 @@ async function encodeFor(req: NextRequest, body: string): Promise<{ data: Uint8A
     });
     return { data: new Uint8Array(data), encoding: "br" };
   }
-  if (/\bgzip\b/.test(accept)) return { data: new Uint8Array(await gz(buf, { level: 6 })), encoding: "gzip" };
+  if (enc === "gzip") return { data: new Uint8Array(await gz(buf, { level: 6 })), encoding: "gzip" };
   return { data: body };
+}
+
+// Finished pages, kept so a reload doesn't redo the alias merge, process(),
+// JSON and compression (all of it, every request, before). Reused only for the
+// same user + scope cookie + encoding while the sales and returns copies are
+// the same ones, and never past 5 minutes (stock and aliases move too).
+const PAGE_TTL_MS = 5 * 60 * 1000;
+const PAGE_CACHE_MAX = 6;
+const pageCache = new Map<string, { at: number; out: Encoded }>();
+const rowsIds = new WeakMap<object, number>();
+let nextRowsId = 1;
+const rowsId = (rows: unknown[]) => {
+  if (!rows.length) return 0;
+  let id = rowsIds.get(rows);
+  if (!id) rowsIds.set(rows, (id = nextRowsId++));
+  return id;
+};
+
+function respond({ data, encoding }: Encoded): NextResponse {
+  return new NextResponse(data, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      Vary: "Accept-Encoding",
+      ...(encoding ? { "Content-Encoding": encoding } : {}),
+    },
+  });
 }
 
 export async function GET(req: NextRequest) {
@@ -44,7 +79,8 @@ export async function GET(req: NextRequest) {
   }
 
   const force = req.nextUrl.searchParams.get("refresh") === "1";
-  if (req.nextUrl.searchParams.get("refreshImages") === "1") {
+  const refreshImages = req.nextUrl.searchParams.get("refreshImages") === "1";
+  if (refreshImages) {
     clearDriveCache();
   }
 
@@ -60,6 +96,12 @@ export async function GET(req: NextRequest) {
       salesFromSupabase() ? fetchBrandedSales(force, viewBrandNames(dropBrands)) : fetchSheetRows(force),
       fetchReturnsRows(force),
     ]);
+
+    const scopeCookie = req.cookies.get(SCOPE_COOKIE)?.value ?? "";
+    const pageKey = [session.user.email, scopeCookie, encodingFor(req), rowsId(salesRows), rowsId(retRows)].join("|");
+    const kept = pageCache.get(pageKey);
+    if (!force && !refreshImages && kept && Date.now() - kept.at < PAGE_TTL_MS) return respond(kept.out);
+
     const [rows, returnRows] = await Promise.all([
       foldPartyAliases(salesRows, force),
       foldPartyAliases(retRows, force),
@@ -67,7 +109,7 @@ export async function GET(req: NextRequest) {
 
     // Only the customers this browser was set up to show (/dashboard/setup) —
     // see src/lib/scope.ts. null = everyone.
-    const members = decodeScope(req.cookies.get(SCOPE_COOKIE)?.value);
+    const members = decodeScope(scopeCookie || undefined);
     const scopeName = scopeNamer(members);
     const data = runProcessor(rows, returnRows, {
       dropBrands,
@@ -114,16 +156,11 @@ export async function GET(req: NextRequest) {
       `const DATA = ${JSON.stringify(meta)};`,
     );
 
-    const { data: payload, encoding } = await encodeFor(req, injected);
-    return new NextResponse(payload, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        Vary: "Accept-Encoding",
-        ...(encoding ? { "Content-Encoding": encoding } : {}),
-      },
-    });
+    const out = await encodeFor(req, injected);
+    for (const [k, v] of pageCache) if (Date.now() - v.at >= PAGE_TTL_MS) pageCache.delete(k);
+    while (pageCache.size >= PAGE_CACHE_MAX) pageCache.delete(pageCache.keys().next().value!);
+    pageCache.set(pageKey, { at: Date.now(), out });
+    return respond(out);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     console.error("Dashboard fetch failed:", message);

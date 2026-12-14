@@ -15,6 +15,7 @@
  * Rules: see CLAUDE.md §2.
  */
 import type { SheetRow } from "./types";
+import { inBackground, STALE_SERVE_MS } from "./background";
 
 export function oracleConfigured(): boolean {
   return !!(process.env.PROJECT_URL && process.env.ANON_KEY);
@@ -239,11 +240,36 @@ export async function fetchBrandedSales(
   force = false, skipBrands: string[] = [],
 ): Promise<{ rows: SheetRow[]; fetchedAt: number; fromCache: boolean }> {
   if (!force && salesCache && fresh(salesCache)) return { ...salesCache, fromCache: true };
+  // Past the 5 minutes but recent: show it now, read the views behind it (a
+  // full read is 7-13 s — the reload shouldn't wait for it).
+  if (!force && salesCache && Date.now() - salesCache.fetchedAt < STALE_SERVE_MS) {
+    if (!salesInflight) inBackground(readSales(skipBrands), "Sales read");
+    return { ...salesCache, fromCache: true };
+  }
+  try {
+    const entry = await readSales(skipBrands);
+    return { ...entry, fromCache: false };
+  } catch (err) {
+    if (!salesCache) throw err;
+    console.error("Sales read failed, showing the previous copy:", err instanceof Error ? err.message : err);
+    return { ...salesCache, fromCache: true };
+  }
+}
 
+/** One read of both views at a time; a second caller joins the first. */
+let salesInflight: Promise<Entry> | null = null;
+function readSales(skipBrands: string[]): Promise<Entry> {
+  if (!salesInflight) {
+    salesInflight = readSalesOnce(skipBrands).finally(() => { salesInflight = null; });
+  }
+  return salesInflight;
+}
+
+async function readSalesOnce(skipBrands: string[]): Promise<Entry> {
   const brandCond = skipBrands.length
     ? `or(brand.is.null,brand.not.in.(${skipBrands.map((b) => `"${b}"`).join(",")}))`
     : "";
-  try {
+  {
     // replaced_at: a DASH line whose bill later came from the API — the API
     // copy counts, this one doesn't (WIP_HEART's rule).
     const [live, gone] = await Promise.all([
@@ -263,11 +289,7 @@ export async function fetchBrandedSales(
     }));
     if (!rows.length) throw new Error("Supabase sales views returned no rows.");
     salesCache = { rows, fetchedAt: Date.now() };
-    return { ...salesCache, fromCache: false };
-  } catch (err) {
-    if (!salesCache) throw err;
-    console.error("Sales read failed, showing the previous copy:", err instanceof Error ? err.message : err);
-    return { ...salesCache, fromCache: true };
+    return salesCache;
   }
 }
 

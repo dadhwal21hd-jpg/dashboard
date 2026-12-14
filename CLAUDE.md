@@ -41,6 +41,15 @@ Google Sheet  DASH (sales) + GOODS_RETURN (returns)
 ```
 
 - `?refresh=1` busts the sheet / alias / design caches (the "↻ Refresh data" button).
+  The button makes **one** request carrying `refresh=1` (it used to fetch the
+  whole page with `refresh=1`, discard it, then fetch again — 14 Dec 2026).
+- **Reload speed (14 Dec 2026):** sales (Supabase) and sheet tabs are fresh for
+  5 min; from 5 to 30 min old the cached copy is served at once and re-read in
+  the background (`inBackground()` in [src/lib/background.ts](src/lib/background.ts),
+  Next `after()`), one read at a time; past 30 min the request waits. The route
+  also keeps the finished compressed page (`pageCache`, 6 entries, 5 min) keyed
+  by user + scope cookie + encoding + identity of the sales/returns copies, so a
+  reload skips alias merge, `process()`, JSON and brotli. All per instance.
 - `?refreshImages=1` additionally clears cached design **photos** — deliberately
   separate, see §8.
 - Auth: NextAuth + Google OAuth, allowlist `ALLOWED_EMAILS`

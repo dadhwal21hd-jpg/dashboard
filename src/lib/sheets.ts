@@ -17,6 +17,7 @@
  */
 import type { SheetRow } from "./types";
 import { buildAuth, getEnv, loadGoogleApis, SCOPE_SHEETS } from "./google";
+import { inBackground, STALE_SERVE_MS } from "./background";
 
 interface CacheEntry {
   data: SheetRow[];
@@ -46,7 +47,29 @@ export async function fetchRange(
   if (!force && hit && Date.now() - hit.fetchedAt < CACHE_TTL_MS) {
     return { rows: hit.data, fetchedAt: hit.fetchedAt, fromCache: true };
   }
+  // Past the 5 minutes but recent: show it now, re-read the tab behind it.
+  if (!force && hit && Date.now() - hit.fetchedAt < STALE_SERVE_MS) {
+    if (!inflight.has(cacheKey)) inBackground(readRange(sheetId, range), `Sheet ${range}`);
+    return { rows: hit.data, fetchedAt: hit.fetchedAt, fromCache: true };
+  }
+  const entry = await readRange(sheetId, range);
+  return { rows: entry.data, fetchedAt: entry.fetchedAt, fromCache: false };
+}
 
+/** One read per tab at a time; a second caller joins the first. */
+const inflight = new Map<string, Promise<CacheEntry>>();
+function readRange(sheetId: string, range: string): Promise<CacheEntry> {
+  const key = `${sheetId}::${range}`;
+  let p = inflight.get(key);
+  if (!p) {
+    p = readRangeOnce(sheetId, range).finally(() => inflight.delete(key));
+    inflight.set(key, p);
+  }
+  return p;
+}
+
+async function readRangeOnce(sheetId: string, range: string): Promise<CacheEntry> {
+  const cacheKey = `${sheetId}::${range}`;
   const auth = buildAuth([SCOPE_SHEETS]);
   const google = await loadGoogleApis();
   const sheets = google.sheets({ version: "v4", auth });
@@ -79,9 +102,9 @@ export async function fetchRange(
     rows.push(row);
   }
 
-  const fetchedAt = Date.now();
-  cache.set(cacheKey, { data: rows, fetchedAt });
-  return { rows, fetchedAt, fromCache: false };
+  const entry = { data: rows, fetchedAt: Date.now() };
+  cache.set(cacheKey, entry);
+  return entry;
 }
 
 /**
