@@ -144,7 +144,8 @@ const NEEDED: Record<string, string[]> = {
 const STYLE_ALIASES     = ["style number", "style_number", "style no", "style"];
 const SUBCUT_ALIASES    = ["sub cut style", "sub_cut_style", "subcut", "cut style", "sub cut"];
 const DESIGN_ALIASES    = ["design"];
-const ITEM_DESC_ALIASES = ["item description", "item_description"];
+// "f": the GOODS_RETURN tab's description column is headed just "F" (seen 14 Dec 2026).
+const ITEM_DESC_ALIASES = ["item description", "item_description", "f"];
 const REMARKS_ALIASES   = ["remarks"];
 const BRAND_ALIASES     = ["brand"];
 

@@ -106,6 +106,10 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   plus ~570 fabric lines. Cold read ~3.5 s.
 - **GOODS_RETURN**: 6 Apr 2021 onward, ~4,100 rows. Columns: Item Description ·
   Design · Buyer Name · Bill No. · Bill Dt. · Quantity · Rate. No reason column.
+  **Its description column is headed just "F"** (seen 14 Dec 2026), so "f" is
+  an Item Description alias. Until then the returns had no description: brand
+  came from the style-number fallback (colourways like 56424B → Unclassified,
+  −116 pcs; kurti returns never netted — Seasons Enterprises NR001 −67).
 - If a returns read fails, sales still render (returns read never throws).
 - `src/lib/sheets.ts` matches columns by fuzzy header (`NEEDED` alias map in
   processor.ts) — add an alias rather than asking for a sheet rename.
@@ -238,7 +242,10 @@ a small clean window is not proof a rule is right.
 - **Returns take their brand from sales**: the returns sheet has no brand
   column, so with Supabase sales each return gets the brand its Item
   Description carries in sales (`descBrand` in `process()`; one item code per
-  description, checked 14 Dec 2026 — every return description matched).
+  description). Checked 14 Dec 2026: 4,260 of 4,288 return pcs match a sales
+  description; the rest (GOWN RAJAN 20, POTLI BAG 4, …) fall back to
+  `classifyBrand()`. The returns sheet holds only gowns, kurtis and saaris —
+  suits and fabric show no returns.
 - **Trailing `SOLO`, `[NK]`, `[WN]` tags are dropped** from suit/fabric codes
   (`E-21311B [SOLO]` → `E-21311B`), tolerating typos (`[NK[`, `NK]`). Gown codes
   untouched.
