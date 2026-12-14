@@ -77,7 +77,7 @@ export interface RawRow {
    *  the numeric/prefix rule only for sheets with no Item Description column
    *  (old shape). Client code should read this directly rather than
    *  re-deriving brand from `sn`. */
-  br: "kk" | "rstudio" | "raani" | "labotanica" | "unstitched" | "other" | "unknown";
+  br: "kk" | "rstudio" | "raani" | "safaa" | "labotanica" | "unstitched" | "other" | "unknown";
 }
 
 export interface DashboardData {

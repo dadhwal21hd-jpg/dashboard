@@ -129,7 +129,8 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   Never drop a line because `gone_since` is set — it left the building, it's sold.
 - Brand comes from the views' `brand` column (Om's item-code list in
   `item_code_brands` — change brands there, never in code), mapped in
-  `VIEW_BRAND` (processor.ts). Brands not in that map (SAFAA, ESPANA, blank)
+  `VIEW_BRAND` (processor.ts). **SAFAA is its own brand** (suits, labelled like
+  Unstitched — owner, 14 Dec 2026). Brands not in that map (ESPANA, blank)
   fall back to `classifyBrand()`.
 - The switched-off brands (RAAS-2, SAARR, LA BOTANICA-T) are filtered out in the
   database (`viewBrandNames(dropBrands)`) to keep the read short.

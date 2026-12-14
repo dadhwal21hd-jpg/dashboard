@@ -194,15 +194,16 @@ function detectColumns(headers: string[], sourceLabel: string): ColumnMap {
   return colMap as ColumnMap;
 }
 
-export type Brand = "kk" | "rstudio" | "raani" | "labotanica" | "unstitched" | "other" | "unknown";
+export type Brand = "kk" | "rstudio" | "raani" | "safaa" | "labotanica" | "unstitched" | "other" | "unknown";
 
 /** Brand names as Supabase's *_branded views give them (Om's item-code list)
- *  → ours. A view brand not listed here (SAFAA, ESPANA, blank) falls back to
+ *  → ours. A view brand not listed here (ESPANA, blank) falls back to
  *  classifyBrand()'s description rules. */
 const VIEW_BRAND: Record<string, Brand> = {
   "KK": "kk",
   "R STUDIO": "rstudio",
   "RANIBYRAJA": "raani",
+  "SAFAA": "safaa", // its own brand — owner, 14 Dec 2026 (suits)
   "RAAS-2": "unstitched",
   "SAARR": "unstitched",
   "LA BOTANICA-T": "labotanica",
@@ -307,7 +308,7 @@ function extractRow(colMap: ColumnMap, r: SheetRow, descBrand?: Map<string, Bran
   } else if (brand === "labotanica") {
     sn = code || "Unknown";
     sc = fabricName(itemDesc);
-  } else if (brand === "unstitched") {
+  } else if (brand === "unstitched" || brand === "safaa") {
     sn = code || "Unknown";
     sc = fabricName((itemDesc ?? "").replace(/^\s*(SAARR?|RAAS)\s+/i, ""));
   }
