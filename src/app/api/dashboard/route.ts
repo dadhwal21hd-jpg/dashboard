@@ -53,11 +53,17 @@ export async function GET(req: NextRequest) {
     // It is dropped from sales and returns, and left out of the Supabase read.
     const dropBrands: Brand[] = []; // all brands shown — owner, 14 Dec 2026
 
+    // Only the customers this browser was set up to show (/dashboard/setup) —
+    // see src/lib/scope.ts. null = everyone.
+    const members = decodeScope(req.cookies.get(SCOPE_COOKIE)?.value);
+    const scopeName = scopeNamer(members);
+
     // Sales: the DASH sheet tab, or — with SALES_SOURCE=supabase — the Oracle
-    // ledger views in Supabase (owner, 14 Dec 2026). Returns stay on the sheet
-    // either way. Buyer spellings are merged through party_aliases.
+    // ledger views in Supabase (owner, 14 Dec 2026), reading only the scope's
+    // customers. Returns stay on the sheet either way. Buyer spellings are
+    // merged through party_aliases.
     const [{ rows: salesRows, fetchedAt, fromCache }, { rows: retRows }] = await Promise.all([
-      salesFromSupabase() ? fetchBrandedSales(force, viewBrandNames(dropBrands)) : fetchSheetRows(force),
+      salesFromSupabase() ? fetchBrandedSales(force, viewBrandNames(dropBrands), members) : fetchSheetRows(force),
       fetchReturnsRows(force),
     ]);
     const [rows, returnRows] = await Promise.all([
@@ -65,10 +71,6 @@ export async function GET(req: NextRequest) {
       foldPartyAliases(retRows, force),
     ]);
 
-    // Only the customers this browser was set up to show (/dashboard/setup) —
-    // see src/lib/scope.ts. null = everyone.
-    const members = decodeScope(req.cookies.get(SCOPE_COOKIE)?.value);
-    const scopeName = scopeNamer(members);
     const data = runProcessor(rows, returnRows, {
       dropBrands,
       ...(members ? { onlyCustomers: members } : {}),

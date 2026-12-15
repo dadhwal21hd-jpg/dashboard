@@ -141,6 +141,15 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   each paged "after the last line_key", 6 windows at a time, and checks the
   total against the view's count (a short read throws). Measured 14 Dec:
   80,473 lines in 6.6-8.3 s. Never ask for `count=exact` on every page.
+- **Only the scope's customers are read** (15 Dec 2026): the dashboard route
+  passes the browser's scope to `fetchBrandedSales()`, which asks Supabase for
+  every spelling of those names (`buyerCond()`: the names plus their
+  party_aliases spellings, matched loosely — extra lines are harmless,
+  `process()` keeps only the members). Measured 15 Dec: Frontier default
+  16,432 lines in 4.1 s vs all 150,803 in 12.6-18 s; the dashboard data came
+  out identical to a full read for the default and for a 5-customer pick.
+  "Show everyone", the setup page, or a list too long for the URL (>4,000
+  chars) read everything. The cache holds one copy per scope.
 - **Differences vs the DASH sheet (measured 14 Dec 2026, gown brands):**
   FY23-24 +633 pcs, FY24-25 +268 — Oracle's item-code list files
   "CRAPE/ S KURTI H/W" (kurtis) and "FABRIC UNSTICHED SAARI" under R STUDIO,

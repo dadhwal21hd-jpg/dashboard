@@ -157,7 +157,9 @@ const s = (v: unknown) => String(v ?? "").trim();
 // ── Cache ───────────────────────────────────────────────────────────────────
 
 interface Entry { rows: SheetRow[]; fetchedAt: number }
-let salesCache: Entry | null = null;
+/** One copy per customer scope (+ brand switch-offs) — each browser's pick reads only its own customers. */
+const salesCache = new Map<string, Entry>();
+const SALES_CACHE_MAX = 12;
 let returnsCache: Entry | null = null;
 /** Last returns read that looked complete — what to keep showing while the
  *  table is mid-reload. */
@@ -230,25 +232,56 @@ async function readViewByYear(view: string, conds: string[]): Promise<BillLine[]
   return rows;
 }
 
+// Longest buyer condition sent to Supabase; a longer customer list reads
+// everyone instead (the URL would get too long).
+const MAX_BUYER_COND = 4000;
+
+/** PostgREST condition matching every raw spelling of `members` — the names
+ *  themselves, any capitals/spacing, and every party_aliases spelling that
+ *  folds to one of them. Loose on purpose (contains-match, words joined by
+ *  wildcards): reading a few extra lines is harmless, process() keeps only
+ *  the members; missing one would lose sales. "" = read everyone. */
+async function buyerCond(members: string[] | null | undefined, force: boolean): Promise<string> {
+  if (!members?.length) return "";
+  const key = (n: string) => n.trim().replace(/\s+/g, " ").toUpperCase();
+  const want = new Set(members.map(key));
+  const spellings = [...members];
+  await partyNameFolder(force); // loads the alias list
+  for (const [alias, canon] of aliasCache?.m ?? []) if (want.has(key(canon))) spellings.push(alias);
+  const pats = new Set<string>();
+  for (const n of spellings) {
+    const words = n.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) pats.add(`*${words.join("*")}*`);
+  }
+  const quote = (p: string) => encodeURIComponent(`"${p.replace(/[\\"]/g, (c) => `\\${c}`)}"`);
+  const cond = `or(${[...pats].map((p) => `Buyer_Name.ilike.${quote(p)}`).join(",")})`;
+  return cond.length > MAX_BUYER_COND ? "" : cond;
+}
+
 /** Every sales line: the live ledger plus the removed-lines table (which holds
  *  the DASH history). Names are NOT folded here — the route folds them, same
  *  as sheet rows. `skipBrands` are view brand names ("RAAS-2", …) left out in
  *  the database to keep the read short; lines with no brand are always read.
+ *  `onlyBuyers` (the dashboard's customer scope) reads just those customers'
+ *  lines — 16k instead of 150k for the default Frontier view (15 Dec 2026).
  *  Throws if the read fails and there is no earlier copy to fall back on. */
 export async function fetchBrandedSales(
-  force = false, skipBrands: string[] = [],
+  force = false, skipBrands: string[] = [], onlyBuyers?: string[] | null,
 ): Promise<{ rows: SheetRow[]; fetchedAt: number; fromCache: boolean }> {
-  if (!force && salesCache && fresh(salesCache)) return { ...salesCache, fromCache: true };
-
   const brandCond = skipBrands.length
     ? `or(brand.is.null,brand.not.in.(${skipBrands.map((b) => `"${b}"`).join(",")}))`
     : "";
+  const custCond = await buyerCond(onlyBuyers, force);
+  const cacheKey = `${brandCond}|${custCond}`;
+  const cached = salesCache.get(cacheKey) ?? null;
+  if (!force && cached && fresh(cached)) return { ...cached, fromCache: true };
+
   try {
     // replaced_at: a DASH line whose bill later came from the API — the API
     // copy counts, this one doesn't (WIP_HEART's rule).
     const [live, gone] = await Promise.all([
-      readViewByYear("oracle_bill_lines_branded", [brandCond]),
-      readViewByYear("oracle_gone_lines_branded", [brandCond, "replaced_at.is.null"]),
+      readViewByYear("oracle_bill_lines_branded", [brandCond, custCond]),
+      readViewByYear("oracle_gone_lines_branded", [brandCond, custCond, "replaced_at.is.null"]),
     ]);
     const rows: SheetRow[] = [...live, ...gone].map((l) => ({
       "Item Description": s(l.Item_Description),
@@ -261,13 +294,16 @@ export async function fetchBrandedSales(
       "BP": s(l.SP), // the column the processor reads as price; the value is SP
       "Brand": s(l.brand),
     }));
-    if (!rows.length) throw new Error("Supabase sales views returned no rows.");
-    salesCache = { rows, fetchedAt: Date.now() };
-    return { ...salesCache, fromCache: false };
+    if (!rows.length && !custCond) throw new Error("Supabase sales views returned no rows.");
+    const entry = { rows, fetchedAt: Date.now() };
+    salesCache.delete(cacheKey);
+    salesCache.set(cacheKey, entry);
+    while (salesCache.size > SALES_CACHE_MAX) salesCache.delete(salesCache.keys().next().value!);
+    return { ...entry, fromCache: false };
   } catch (err) {
-    if (!salesCache) throw err;
+    if (!cached) throw err;
     console.error("Sales read failed, showing the previous copy:", err instanceof Error ? err.message : err);
-    return { ...salesCache, fromCache: true };
+    return { ...cached, fromCache: true };
   }
 }
 
