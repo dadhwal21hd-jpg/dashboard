@@ -365,8 +365,13 @@ payload. Never present it as security.
 
 ## 7. Features
 
-**Global filter bar** — date From/To, brand (`BRAND_FILTER`), qty, price. Brand
-narrows `FILTERED_RAW`, so every `getFA()` tab inherits it. `openDrillByName()`
+**Global filter bar** — date From/To, brand, qty, price. Brand narrows
+`FILTERED_RAW`, so every `getFA()` tab inherits it. **Brand is a multi-select**
+(tick boxes in a `<details>` dropdown — owner, 15 Dec 2026): `BRAND_SET` holds
+the ticked brands (empty = all; ticking every brand also means all);
+`BRAND_FILTER` is its short form for labels and file names (`'all'`, `'kk'`, or
+`'kk+rstudio'`). Brand badges on style rows show unless exactly one brand is
+ticked. `openDrillByName()`
 recomputes a customer's breakdown from filtered rows when any filter is active.
 On phones it folds behind `#gf-toggle` with `#gf-summary`
 (`renderFilterSummary()`); on desktop its wrappers are `display:contents` — keep

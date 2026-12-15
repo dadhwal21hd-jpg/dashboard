@@ -47,6 +47,17 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 .gf-body,.gf-grp,.gf-field{display:contents;}
 .gf-label{font-family:'Syne',sans-serif;font-size:11px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.5px;}
 .gf-toggle,.gf-summary{display:none;}
+/* Brand multi-select: a <details> dropdown of tick boxes. None ticked = all. */
+.brand-ms{position:relative;}
+.brand-ms > summary{list-style:none;background:#fff;border:1px solid var(--border2);color:var(--text);padding:6px 10px;border-radius:7px;font-size:12.5px;cursor:pointer;font-family:'Inter',sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.05);white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis;}
+.brand-ms > summary::-webkit-details-marker{display:none;}
+.brand-ms > summary::after{content:' ▾';color:var(--text3);font-size:10px;}
+.brand-ms[open] > summary{border-color:var(--accent);}
+.brand-ms-panel{position:absolute;z-index:60;top:calc(100% + 4px);left:0;min-width:190px;background:#fff;border:1px solid var(--border2);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);padding:6px;}
+.brand-ms-panel label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;font-size:12.5px;cursor:pointer;white-space:nowrap;}
+.brand-ms-panel label:hover{background:var(--bg2,#f5f1ec);}
+.brand-ms-panel input{margin:0;accent-color:var(--accent);cursor:pointer;}
+.brand-ms-all{border-bottom:1px solid var(--border);margin-bottom:4px;padding-bottom:6px;font-weight:600;}
 .gf-sep{width:1px;height:20px;background:var(--border);margin:0 4px;}
 .gf-num{width:80px;}
 .gf-num.wide{width:90px;}
@@ -961,7 +972,11 @@ body.cmp-on .cmp-na{display:block;}
   .gf-bar.open .gf-body{display:grid;grid-template-columns:1fr 1fr;gap:10px;flex:0 0 100%;padding:6px 0 4px;}
   .gf-field{display:flex;flex-direction:column;gap:4px;min-width:0;}
   /* min-height: iOS collapses an empty date input to nothing. */
-  .gf-field input,.gf-field select,.gf-field .gf-num.wide{width:100%;min-width:0;min-height:40px;}
+  .gf-field input:not([type=checkbox]),.gf-field select,.gf-field .gf-num.wide{width:100%;min-width:0;min-height:40px;}
+  .brand-ms > summary{max-width:none;min-height:40px;display:flex;align-items:center;padding:8px 10px;}
+  .brand-ms-panel{right:0;}
+  .brand-ms-panel label{padding:10px 8px;font-size:15px;}
+  .brand-ms-panel input{width:18px;height:18px;}
   .gf-field input[type=number]{background:#fff;border:1px solid var(--border2);border-radius:7px;color:var(--text);font-family:'Inter',sans-serif;padding:8px 10px;}
   .gf-grp.gf-quick{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1;}
   .gf-brand,.gf-status{grid-column:1/-1;}
@@ -1056,17 +1071,20 @@ body.cmp-on .cmp-na{display:block;}
 
     <div class="gf-sep"></div>
 
-    <label class="gf-field gf-brand"><span class="filter-label">🏷️ Brand:</span>
-    <select id="brand-filter" onchange="applyGlobalFilter()" title="Brand from the item-code list · KK GOWN = KK · GOWN RAANI BY RAJA = Raani by Raja">
-      <option value="all">All Brands</option>
-      <option value="kk">KK</option>
-      <option value="rstudio">R-Studio</option>
-      <option value="raani">Raani by Raja</option>
-      <option value="labotanica">Labotanica</option>
-      <option value="unstitched">Unstitched</option>
-      <option value="safaa">Safaa</option>
-      <option value="other">Unclassified</option>
-    </select></label>
+    <div class="gf-field gf-brand"><span class="filter-label">🏷️ Brand:</span>
+    <details class="brand-ms" id="brand-ms" title="Brand from the item-code list · KK GOWN = KK · GOWN RAANI BY RAJA = Raani by Raja · tick several to combine">
+      <summary id="brand-ms-sum">All Brands</summary>
+      <div class="brand-ms-panel" id="brand-filter">
+        <label class="brand-ms-all"><input type="checkbox" id="brand-all" checked onchange="brandAllClicked()">All Brands</label>
+        <label><input type="checkbox" value="kk" onchange="applyGlobalFilter()">KK</label>
+        <label><input type="checkbox" value="rstudio" onchange="applyGlobalFilter()">R-Studio</label>
+        <label><input type="checkbox" value="raani" onchange="applyGlobalFilter()">Raani by Raja</label>
+        <label><input type="checkbox" value="labotanica" onchange="applyGlobalFilter()">Labotanica</label>
+        <label><input type="checkbox" value="unstitched" onchange="applyGlobalFilter()">Unstitched</label>
+        <label><input type="checkbox" value="safaa" onchange="applyGlobalFilter()">Safaa</label>
+        <label><input type="checkbox" value="other" onchange="applyGlobalFilter()">Unclassified</label>
+      </div>
+    </details></div>
 
     <div class="gf-sep"></div>
 
@@ -1391,7 +1409,15 @@ let DATE_TO   = null;
 let activeCustRow = null;
 let FILTER_MIN_QTY = 0, FILTER_MAX_QTY = Infinity;
 let FILTER_MIN_PRICE = 0, FILTER_MAX_PRICE = Infinity;
-let BRAND_FILTER = 'all'; // 'all' | 'kk' | 'rstudio' | 'raani' | 'safaa' | 'labotanica' | 'unstitched' | 'other'
+// Brand filter is a multi-select: BRAND_SET holds the ticked brands (empty =
+// all). BRAND_FILTER is its short form for labels/file names: 'all', one key,
+// or several keys joined by '+'.
+let BRAND_SET = new Set();
+let BRAND_FILTER = 'all';
+/** "KK + R-Studio" — the ticked brands in display order. */
+function brandFilterLabel() {
+  return BRAND_ORDER.filter(b => BRAND_SET.has(b)).map(b => BRAND_LABEL[b]).join(' + ');
+}
 let _FA = null;          // cached filteredAnalytics result
 let _globalStyleMap = null;
 let _curSC = null, _curSCData = null;
@@ -1756,7 +1782,7 @@ function passesGlobalFilter(r) {
 function passesNonDateFilter(r) {
   if (r.q < FILTER_MIN_QTY || r.q > FILTER_MAX_QTY) return false;
   if (r.p && (r.p < FILTER_MIN_PRICE || r.p > FILTER_MAX_PRICE)) return false;
-  if (BRAND_FILTER !== 'all' && rowBrand(r) !== BRAND_FILTER) return false;
+  if (BRAND_SET.size && !BRAND_SET.has(rowBrand(r))) return false;
   return true;
 }
 
@@ -1768,7 +1794,7 @@ function applyGlobalFilter() {
   FILTER_MAX_QTY   = parseFloat(document.getElementById('filter-max-qty').value)   || Infinity;
   FILTER_MIN_PRICE = parseFloat(document.getElementById('filter-min-price').value) || 0;
   FILTER_MAX_PRICE = parseFloat(document.getElementById('filter-max-price').value) || Infinity;
-  BRAND_FILTER = document.getElementById('brand-filter').value || 'all';
+  readBrandFilter();
 
   const active = anyGlobalFilterActive();
   FILTERED_RAW     = active ? D.raw.filter(passesGlobalFilter) : [...D.raw];
@@ -1777,7 +1803,7 @@ function applyGlobalFilter() {
   _FA = null; // invalidate cache
   const st = document.getElementById('global-filter-status');
   if (active) {
-    const brandNote = BRAND_FILTER !== 'all' ? ` · Brand: ${BRAND_LABEL[BRAND_FILTER]}` : '';
+    const brandNote = BRAND_FILTER !== 'all' ? ` · Brand: ${brandFilterLabel()}` : '';
     st.style.display='inline'; st.textContent=`${FILTERED_RAW.length.toLocaleString()} rows match${brandNote}`;
   } else {
     st.style.display='none';
@@ -1788,6 +1814,31 @@ function applyGlobalFilter() {
 }
 
 function applyDateFilter() { applyGlobalFilter(); } // backwards compat
+
+/** Reads the brand tick boxes into BRAND_SET / BRAND_FILTER. Ticking every
+ *  brand is the same as none — both mean all. */
+function readBrandFilter() {
+  const boxes = [...document.querySelectorAll('#brand-filter input[value]')];
+  const on = boxes.filter(b => b.checked).map(b => b.value);
+  BRAND_SET = new Set(on.length === boxes.length ? [] : on);
+  BRAND_FILTER = BRAND_SET.size ? BRAND_ORDER.filter(b => BRAND_SET.has(b)).join('+') : 'all';
+  if (!BRAND_SET.size) boxes.forEach(b => { b.checked = false; });
+  const all = document.getElementById('brand-all'); if (all) all.checked = !BRAND_SET.size;
+  const sum = document.getElementById('brand-ms-sum');
+  if (sum) sum.textContent = BRAND_SET.size ? brandFilterLabel() : 'All Brands';
+}
+
+/** "All Brands" box: clears every brand tick. */
+function brandAllClicked() {
+  document.querySelectorAll('#brand-filter input[value]').forEach(b => { b.checked = false; });
+  applyGlobalFilter();
+}
+
+// Close the brand dropdown on a click anywhere outside it.
+document.addEventListener('click', e => {
+  const ms = document.getElementById('brand-ms');
+  if (ms && ms.open && !ms.contains(e.target)) ms.open = false;
+});
 
 function setQuick(period) {
   const fd=document.getElementById('date-from'), td=document.getElementById('date-to');
@@ -1816,7 +1867,7 @@ function fyOfRange(from, to) {
 
 function clearAllFilters() {
   ['date-from','date-to','filter-min-qty','filter-max-qty','filter-min-price','filter-max-price'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
-  const bf = document.getElementById('brand-filter'); if (bf) bf.value = 'all';
+  document.querySelectorAll('#brand-filter input[value]').forEach(b => { b.checked = false; });
   applyGlobalFilter();
 }
 
@@ -1842,7 +1893,7 @@ function renderFilterSummary() {
       : DATE_FROM && DATE_TO ? `${fmtDate(DATE_FROM)} → ${fmtDate(DATE_TO)}`
       : DATE_FROM ? `from ${fmtDate(DATE_FROM)}` : `to ${fmtDate(DATE_TO)}`);
   }
-  if (BRAND_FILTER !== 'all') parts.push(BRAND_LABEL[BRAND_FILTER]);
+  if (BRAND_FILTER !== 'all') parts.push(brandFilterLabel());
   if (FILTER_MIN_QTY || FILTER_MAX_QTY < Infinity)
     parts.push(`qty ${FILTER_MIN_QTY || 0}–${FILTER_MAX_QTY < Infinity ? FILTER_MAX_QTY : '∞'}`);
   if (FILTER_MIN_PRICE || FILTER_MAX_PRICE < Infinity)
@@ -2477,7 +2528,7 @@ function renderSGCompare(sort, threshold) {
     const rowMax = Math.max(1, ...rows.flatMap(s => s.v.map(x => x[metric])));
     const body = rows.map((s, i) => `<tr class="sn-row" data-style="${esc(s.n)}">
       <td style="color:var(--text3);font-family:IBM Plex Mono,monospace;font-size:11px;padding:7px 12px;width:32px">${i+1}</td>
-      <td style="padding:5px 12px"><div style="display:flex;align-items:center;gap:9px">${designThumb(s.n,'sm')}<strong style="font-family:IBM Plex Mono,monospace;color:${col}">#${esc(s.n)}</strong>${BRAND_FILTER==='all'?brandBadge(s.n):''}</div></td>
+      <td style="padding:5px 12px"><div style="display:flex;align-items:center;gap:9px">${designThumb(s.n,'sm')}<strong style="font-family:IBM Plex Mono,monospace;color:${col}">#${esc(s.n)}</strong>${BRAND_SET.size!==1?brandBadge(s.n):''}</div></td>
       ${s.v.map((x, j) => {
         const v = x[metric];
         return `<td class="cmp-cell${v === 0 ? ' zero' : ''}" style="padding:6px 12px"><strong style="color:${v ? P[j].color : 'inherit'}">${fmtM(v)}</strong>${metric !== 'rev' && x.rev ? `<span class="sub">${fmt(Math.round(x.rev))}</span>` : ''}<span class="mb"><i style="width:${(Math.max(v,0)/rowMax*100).toFixed(0)}%;background:${P[j].color}"></i></span></td>`;
@@ -2570,7 +2621,7 @@ function renderSG() {
       const star=s.qty>=40?'<span class="badge bg" style="font-size:9px;padding:1px 5px">⭐</span>':s.qty>=25?'<span class="badge br" style="font-size:9px;padding:1px 5px">🔥</span>':'';
       return`<tr class="sn-row" data-style="${esc(s.n)}" onclick="toggleStyleCust(this)" title="Click to see which customers bought this style">
         <td style="color:var(--text3);font-family:IBM Plex Mono,monospace;font-size:11px;padding:7px 12px;width:32px"><span class="sn-chev">▸</span>${i+1}</td>
-        <td style="padding:5px 12px"><div style="display:flex;align-items:center;gap:9px">${designThumb(s.n,'sm')}<strong style="font-family:IBM Plex Mono,monospace;color:${col}">#${s.n}</strong>${BRAND_FILTER==='all'?brandBadge(s.n):''}</div></td>
+        <td style="padding:5px 12px"><div style="display:flex;align-items:center;gap:9px">${designThumb(s.n,'sm')}<strong style="font-family:IBM Plex Mono,monospace;color:${col}">#${s.n}</strong>${BRAND_SET.size!==1?brandBadge(s.n):''}</div></td>
         <td style="padding:7px 12px"><div style="display:flex;align-items:center;gap:8px"><div style="width:100px;background:#f0ede8;height:6px;border-radius:3px"><div style="width:${pct}%;height:100%;background:${col};border-radius:3px;opacity:.75"></div></div><strong style="font-family:IBM Plex Mono,monospace;font-size:13px;color:${col};min-width:24px">${s.qty}</strong>${star}</div></td>
         <td style="text-align:right;padding:7px 12px">${stockCell(s.n)}</td>
         <td style="text-align:right;font-family:IBM Plex Mono,monospace;font-size:12px;color:var(--text2);padding:7px 12px">${fmt(s.rev)}</td>
@@ -3108,7 +3159,7 @@ function redrawStyleTableCompare() {
       </tr></thead>
       <tbody>${styles.map((s, i) => `<tr style="border-bottom:1px solid #f0ede8">
         <td style="color:var(--text3);font-size:11px;font-family:'IBM Plex Mono',monospace;padding:7px 10px">${i+1}</td>
-        <td style="padding:5px 10px"><div style="display:flex;align-items:center;gap:8px">${designThumb(s.n,'sm')}<span style="font-family:'IBM Plex Mono',monospace;font-weight:700;color:${col}">#${esc(s.n)}</span>${BRAND_FILTER==='all'?brandBadge(s.n):''}</div></td>
+        <td style="padding:5px 10px"><div style="display:flex;align-items:center;gap:8px">${designThumb(s.n,'sm')}<span style="font-family:'IBM Plex Mono',monospace;font-weight:700;color:${col}">#${esc(s.n)}</span>${BRAND_SET.size!==1?brandBadge(s.n):''}</div></td>
         ${s.v.map((x, j) => `<td class="cmp-cell${x.qty === 0 ? ' zero' : ''}" style="padding:6px 10px"><strong style="color:${x.qty ? P[j].color : 'inherit'}">${fN(x.qty)} pcs</strong>${x.rev ? `<span class="sub">${fmt(Math.round(x.rev))}</span>` : ''}<span class="mb"><i style="width:${(Math.max(x.qty,0)/maxQ*100).toFixed(0)}%;background:${P[j].color}"></i></span></td>`).join('')}
         ${L > 1 ? `<td style="text-align:right;padding:7px 10px">${cmpDelta(s.v[last][k], s.v[last-1][k])}</td>` : ''}
       </tr>`).join('')}</tbody>
@@ -3165,7 +3216,7 @@ function redrawStyleTable() {
     const globalBadge = `<span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:${isHit?'#2a8a72':'#9c978e'};font-weight:${isHit?700:400}" title="Total sold to all customers">${fN(gQty)} pcs${isHit?' 🌍':''}</span>`;
     return`<tr>
       <td style="color:var(--text3);font-size:11px;font-family:'IBM Plex Mono',monospace;padding:7px 10px">${i+1}</td>
-      <td style="padding:5px 10px"><div style="display:flex;align-items:center;gap:8px">${designThumb(s.n,'sm')}<span data-sn="${esc(s.n)}" onclick="drillScMonthsStyle(this.dataset.sn)" title="Month on month for this style" style="font-family:'IBM Plex Mono',monospace;font-weight:700;color:${col};cursor:pointer;text-decoration:underline dotted">#${s.n}</span>${BRAND_FILTER==='all'?brandBadge(s.n):''}</div></td>
+      <td style="padding:5px 10px"><div style="display:flex;align-items:center;gap:8px">${designThumb(s.n,'sm')}<span data-sn="${esc(s.n)}" onclick="drillScMonthsStyle(this.dataset.sn)" title="Month on month for this style" style="font-family:'IBM Plex Mono',monospace;font-weight:700;color:${col};cursor:pointer;text-decoration:underline dotted">#${s.n}</span>${BRAND_SET.size!==1?brandBadge(s.n):''}</div></td>
       <td style="padding:7px 10px"><div style="display:flex;align-items:center;gap:8px">
         <div style="width:80px;background:#f0ede8;height:6px;border-radius:3px"><div style="width:${pct}%;height:100%;background:${col};border-radius:3px;opacity:.75"></div></div>
         <strong style="font-family:'IBM Plex Mono',monospace;color:${col}">${s.qty} pcs</strong>
@@ -3469,7 +3520,7 @@ function daysBetween(isoA, isoB) {
 }
 
 function reorderRadarRows(minOrders) {
-  const rows = BRAND_FILTER === 'all' ? D.raw : D.raw.filter(r => rowBrand(r) === BRAND_FILTER);
+  const rows = !BRAND_SET.size ? D.raw : D.raw.filter(r => BRAND_SET.has(rowBrand(r)));
   const custDates = {}, custQty = {};
   for (const r of rows) {
     if (!r.c || !r.dt) continue;
@@ -3810,7 +3861,7 @@ function renderReturns() {
     return `<tr class="ret-row" onclick="toggleReturnsStyleDrill('${retKey(s.n)}',this)">
       <td>${rn(i)}</td>
       <td><span class="ret-arrow">▶</span>${designThumb(s.n,'sm')}
-        <strong style="font-family:'IBM Plex Mono',monospace;color:${scColor(s.sc)};vertical-align:middle">#${esc(s.n)}</strong>${BRAND_FILTER==='all'?brandBadge(s.n):''}</td>
+        <strong style="font-family:'IBM Plex Mono',monospace;color:${scColor(s.sc)};vertical-align:middle">#${esc(s.n)}</strong>${BRAND_SET.size!==1?brandBadge(s.n):''}</td>
       <td class="num"><strong>${fN(s.qty)}</strong></td>
       <td class="num">${fmt(s.rev)}</td>
       <td class="num" style="color:var(--text3)">${fN(s.gross)}</td>
@@ -4112,7 +4163,7 @@ async function generateAIInsights() {
   const monthSummary = fa.monthly.slice(-12).map(m=>`${m.m}:${m.q}`).join(', ');
   const activeNotes = [];
   if (DATE_FROM||DATE_TO) activeNotes.push(`Date filter: ${DATE_FROM||'start'} to ${DATE_TO||'end'}`);
-  if (BRAND_FILTER!=='all') activeNotes.push(`Brand filter: ${BRAND_LABEL[BRAND_FILTER]} only`);
+  if (BRAND_FILTER!=='all') activeNotes.push(`Brand filter: ${brandFilterLabel()} only`);
   const dateNote = activeNotes.length ? activeNotes.join(' | ') : 'All-time, all-brand data';
 
   const prompt = `You are a senior business analyst for an Indian fashion/garment business. Analyse this dispatch data and give exactly 20 sharp business insights as plain numbered bullet points. No headers, no sub-bullets, no markdown. Each point must be one clear sentence with a specific number or fact from the data. Cover performance, customer behaviour, seasonal patterns, pricing, reorder opportunities, risks, and actions to take.
