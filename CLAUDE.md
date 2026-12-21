@@ -137,16 +137,25 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
 - **Speed:** the views first re-derived the item-code lookup on every request;
   WIP_HEART fixed that 14 Dec (backend e2cc2ab). With 80k lines, "skip N rows"
   paging still took 26-29 s (pages slow down with depth, timeouts when several
-  ran at once) — so `readViewByYear()` reads one window per financial year,
-  each paged "after the last line_key", 6 windows at a time, and checks the
-  total against the view's count (a short read throws). Measured 14 Dec:
-  80,473 lines in 6.6-8.3 s. Never ask for `count=exact` on every page.
+  ran at once) — so `readViewByYear()` reads one window per **quarter**,
+  each paged "after the last line_key", 10 windows at a time, and checks the
+  total against the view's count (a short read throws). Measured 21 Dec:
+  all 151,326 lines in 6.5 s (yearly windows, 6 at a time: 13-18 s — the
+  current year's ~30 pages sat in one queue). Never ask for `count=exact` on
+  every page.
+- **The setup page reads only buyer + quantity** (`fetchSalesBuyers()`, 21
+  Dec 2026 — it hung on "Loading…" with the full ~18 s read plus the returns
+  sheet): 4.2 s. It no longer runs `process()`; the list folds names the same
+  way (aliases, capitals/spacing → spelling on most lines, void buyers out),
+  and pieces are dispatched, not net of returns. Only difference from before:
+  MADHURAAG IMPEX (returns only, no sales) is no longer listed.
 - **Only the scope's customers are read** (15 Dec 2026): the dashboard route
   passes the browser's scope to `fetchBrandedSales()`, which asks Supabase for
   every spelling of those names (`buyerCond()`: the names plus their
   party_aliases spellings, matched loosely — extra lines are harmless,
   `process()` keeps only the members). Measured 15 Dec: Frontier default
-  16,432 lines in 4.1 s vs all 150,803 in 12.6-18 s; the dashboard data came
+  16,432 lines in 4.1 s vs all 150,803 in 12.6-18 s (3.1 s with quarterly
+  windows, 21 Dec); the dashboard data came
   out identical to a full read for the default and for a 5-customer pick.
   "Show everyone", the setup page, or a list too long for the URL (>4,000
   chars) read everything. The cache holds one copy per scope.

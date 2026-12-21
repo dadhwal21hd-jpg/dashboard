@@ -170,10 +170,11 @@ const fresh = (e: Entry | null) => !!e && Date.now() - e.fetchedAt < CACHE_TTL_M
 // How the two views are read (measured 14 Dec 2026, 80k lines): "skip N rows"
 // paging got slower the deeper it went (~1 s a page at 60k, timeouts with
 // several at once) — 26-29 s for a full read. Instead each view is cut into
-// one window per financial year, and each window is read "after the last
-// line_key seen", which costs ~0.35 s a page at any depth. Windows run 6 at
-// a time.
-const WINDOW_CONCURRENCY = 6;
+// date windows, and each window is read "after the last line_key seen", which
+// costs ~0.35 s a page at any depth. One window per quarter, 10 at a time
+// (21 Dec 2026: one per financial year left the current year's ~30 pages in a
+// single queue; quarters read 131k narrow lines in ~3.7 s instead of 7.5 s).
+const WINDOW_CONCURRENCY = 10;
 const SALES_COLS = "line_key,Item_Description,Design,Buyer_Name,Bill_No,Bill_Dt,Remarks,Quantity,SP,brand";
 
 async function getJSON<T>(url: string, init: RequestInit): Promise<{ rows: T[]; res: Response }> {
@@ -190,7 +191,9 @@ async function getJSON<T>(url: string, init: RequestInit): Promise<{ rows: T[]; 
 /** All rows of a view matching `conds` (PostgREST conditions, ANDed), read in
  *  one window per financial year, each window paged by line_key. Checks the
  *  total against the view's own count, so a short read throws. */
-async function readViewByYear(view: string, conds: string[]): Promise<BillLine[]> {
+async function readViewByYear<T extends { line_key: string } = BillLine>(
+  view: string, conds: string[], cols = SALES_COLS,
+): Promise<T[]> {
   const { base, headers } = creds();
   const init = { headers, cache: "no-store" as const };
   const where = (extra: string[]) => {
@@ -201,17 +204,23 @@ async function readViewByYear(view: string, conds: string[]): Promise<BillLine[]
   const fyStart = (y: number) => `${y}-04-01`;
   const now = new Date();
   const lastFy = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  // Quarters: Apr, Jul, Oct, Jan. The last one is open-ended.
+  const qStart = (y: number, q: number) => (q < 3 ? `${y}-${String(4 + q * 3).padStart(2, "0")}-01` : `${y + 1}-01-01`);
   const windows: string[][] = [["or(Bill_Dt.is.null,Bill_Dt.lt.2021-04-01)"]];
-  for (let y = 2021; y < lastFy; y++) windows.push([`Bill_Dt.gte.${fyStart(y)}`, `Bill_Dt.lt.${fyStart(y + 1)}`]);
-  windows.push([`Bill_Dt.gte.${fyStart(lastFy)}`]);
+  for (let y = 2021; y <= lastFy; y++) {
+    for (let q = 0; q < 4; q++) {
+      if (y === lastFy && q === 3) { windows.push([`Bill_Dt.gte.${qStart(y, q)}`]); break; }
+      windows.push([`Bill_Dt.gte.${qStart(y, q)}`, `Bill_Dt.lt.${q < 3 ? qStart(y, q + 1) : fyStart(y + 1)}`]);
+    }
+  }
 
   const readWindow = async (w: string[]) => {
-    const out: BillLine[] = [];
+    const out: T[] = [];
     let after = "";
     for (;;) {
       const key = after ? `&line_key=gt.${encodeURIComponent(after)}` : "";
-      const { rows } = await getJSON<BillLine>(
-        `${base}/rest/v1/${view}?select=${SALES_COLS}${where(w)}${key}&order=line_key&limit=${PAGE}`, init);
+      const { rows } = await getJSON<T>(
+        `${base}/rest/v1/${view}?select=${cols}${where(w)}${key}&order=line_key&limit=${PAGE}`, init);
       out.push(...rows);
       if (rows.length < PAGE) return out;
       after = rows[rows.length - 1].line_key;
@@ -220,7 +229,7 @@ async function readViewByYear(view: string, conds: string[]): Promise<BillLine[]
 
   const countP = getJSON<unknown>(`${base}/rest/v1/${view}?select=line_key${where([])}&limit=1`,
     { ...init, headers: { ...headers, Prefer: "count=exact" } });
-  const parts: BillLine[][] = new Array(windows.length);
+  const parts: T[][] = new Array(windows.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(WINDOW_CONCURRENCY, windows.length) }, async () => {
     while (next < windows.length) { const i = next++; parts[i] = await readWindow(windows[i]); }
@@ -305,6 +314,30 @@ export async function fetchBrandedSales(
     console.error("Sales read failed, showing the previous copy:", err instanceof Error ? err.message : err);
     return { ...cached, fromCache: true };
   }
+}
+
+let buyersCache: { key: string; rows: SheetRow[]; fetchedAt: number } | null = null;
+
+/** Every sales line's buyer and quantity only — for the setup page's customer
+ *  list, which needs no more (about 4 s for 151k lines instead of ~18 s for
+ *  the full lines, 21 Dec 2026). Same lines as fetchBrandedSales with everyone
+ *  in scope. Names are NOT folded here. */
+export async function fetchSalesBuyers(
+  force = false, skipBrands: string[] = [],
+): Promise<{ rows: SheetRow[]; fetchedAt: number }> {
+  const brandCond = skipBrands.length
+    ? `or(brand.is.null,brand.not.in.(${skipBrands.map((b) => `"${b}"`).join(",")}))`
+    : "";
+  if (!force && buyersCache?.key === brandCond && Date.now() - buyersCache.fetchedAt < CACHE_TTL_MS) return buyersCache;
+  type Line = { line_key: string; Buyer_Name: string | null; Quantity: number | string | null };
+  const cols = "line_key,Buyer_Name,Quantity";
+  const [live, gone] = await Promise.all([
+    readViewByYear<Line>("oracle_bill_lines_branded", [brandCond], cols),
+    readViewByYear<Line>("oracle_gone_lines_branded", [brandCond, "replaced_at.is.null"], cols),
+  ]);
+  const rows: SheetRow[] = [...live, ...gone].map((l) => ({ "Buyer Name": s(l.Buyer_Name), "Quantity": s(l.Quantity) }));
+  buyersCache = { key: brandCond, rows, fetchedAt: Date.now() };
+  return buyersCache;
 }
 
 /** Where sales come from: "sheet" (DASH tab) unless SALES_SOURCE=supabase. */

@@ -319,7 +319,7 @@ function extractRow(colMap: ColumnMap, r: SheetRow, descBrand?: Map<string, Bran
 
 const EXCLUDED_BUYERS = new Set(["CHANGE BARCODE", "CANCEL"]);
 
-function isExcludedBuyer(name: unknown): boolean {
+export function isExcludedBuyer(name: unknown): boolean {
   return EXCLUDED_BUYERS.has(String(name ?? "").trim().toUpperCase());
 }
 

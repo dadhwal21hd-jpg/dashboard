@@ -7,8 +7,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { fetchSheetRows, fetchReturnsRows } from "@/lib/sheets";
-import { foldPartyAliases, fetchBrandedSales, salesFromSupabase } from "@/lib/oracle";
-import { process as runProcessor, viewBrandNames, type Brand } from "@/lib/processor";
+import { foldPartyAliases, fetchSalesBuyers, salesFromSupabase } from "@/lib/oracle";
+import { process as runProcessor, viewBrandNames, isExcludedBuyer, type Brand } from "@/lib/processor";
 import { CLUSTERS } from "@/lib/clusters";
 import { scopeKey, DEFAULT_MEMBERS } from "@/lib/scope";
 import { SCOPE_COOKIE, SCOPE_COOKIE_MAX, encodeScope, readScope } from "@/lib/scope-cookie";
@@ -55,15 +55,31 @@ export async function POST(req: NextRequest) {
   // Same sales source and brands as the dashboard route, so every customer it
   // could show is listed here.
   const dropBrands: Brand[] = []; // all brands shown — owner, 14 Dec 2026
-  const [{ rows: s }, { rows: r }] = await Promise.all([
-    salesFromSupabase() ? fetchBrandedSales(false, viewBrandNames(dropBrands)) : fetchSheetRows(false),
-    fetchReturnsRows(false),
-  ]);
-  const [rows, returnRows] = await Promise.all([foldPartyAliases(s, false), foldPartyAliases(r, false)]);
-  const data = runProcessor(rows, returnRows, { dropBrands });
-  const customers = data.customers
-    .map((c) => ({ name: c.name, qty: c.qty }))
-    .sort((a, b) => b.qty - a.qty);
+  let customers: { name: string; qty: number }[];
+  if (salesFromSupabase()) {
+    // Buyer + quantity only (~4 s, vs ~18 s for full lines). Pieces are
+    // dispatched, not net of returns — the list is only for picking.
+    const rows = await foldPartyAliases((await fetchSalesBuyers(false, viewBrandNames(dropBrands))).rows, false);
+    const byName = new Map<string, { spellings: Map<string, number>; qty: number }>();
+    for (const r of rows) {
+      const name = String(r["Buyer Name"] ?? "").trim();
+      if (!name || isExcludedBuyer(name)) continue;
+      const e = byName.get(scopeKey(name)) ?? { spellings: new Map<string, number>(), qty: 0 };
+      e.spellings.set(name, (e.spellings.get(name) ?? 0) + 1);
+      e.qty += Number(r["Quantity"]) || 0;
+      byName.set(scopeKey(name), e);
+    }
+    // Same spelling the dashboard uses: the one on the most lines.
+    customers = [...byName.values()].map((e) => ({
+      name: [...e.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0],
+      qty: Math.round(e.qty),
+    }));
+  } else {
+    const [{ rows: s }, { rows: r }] = await Promise.all([fetchSheetRows(false), fetchReturnsRows(false)]);
+    const [rows, returnRows] = await Promise.all([foldPartyAliases(s, false), foldPartyAliases(r, false)]);
+    customers = runProcessor(rows, returnRows, { dropBrands }).customers.map((c) => ({ name: c.name, qty: c.qty }));
+  }
+  customers.sort((a, b) => b.qty - a.qty);
   const byKey = new Map(customers.map((c) => [scopeKey(c.name), c.name]));
   const clusters = CLUSTERS
     .map((c) => ({ name: c.name, members: c.members.map((m) => byKey.get(scopeKey(m))).filter((m): m is string => !!m) }))
