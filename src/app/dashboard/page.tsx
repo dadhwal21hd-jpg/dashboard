@@ -28,6 +28,8 @@ export default function DashboardPage() {
   const [dataAt, setDataAt] = useState<string>("");
   const [newer, setNewer] = useState(false);
   const [stored, setStored] = useState(true);
+  // ?timing=1: where the opening time goes (server, download, drawing).
+  const [timing, setTiming] = useState("");
 
   // Redirect to /login if not signed in
   useEffect(() => {
@@ -44,6 +46,7 @@ export default function DashboardPage() {
       setStatus("loading");
       setErrorMsg("");
       setNewer(false);
+      const t0 = performance.now();
       try {
         const res = await fetch(`/api/dashboard?t=${Date.now()}${load.force ? "&refresh=1" : ""}`, { cache: "no-store" });
         if (res.status === 401) { router.replace("/login"); return; }
@@ -55,8 +58,19 @@ export default function DashboardPage() {
           } catch { /* ignore */ }
           throw new Error(msg);
         }
+        const tHead = performance.now();
         const html = await res.text();
         if (cancelled) return;
+        const tBody = performance.now();
+        if (new URLSearchParams(window.location.search).get("timing") === "1" && iframeRef.current) {
+          const [srvData, srvAll] = (res.headers.get("X-Timing") ?? "").split(",");
+          const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+          const page = s(t0);
+          iframeRef.current.onload = () => {
+            const tDrawn = performance.now();
+            setTiming(`page ${page} · numbers ${srvData} ms · server ${srvAll} ms · reply ${s(tHead - t0)} · download ${s(tBody - tHead)} (${(html.length / 1e6).toFixed(1)} MB) · draw ${s(tDrawn - tBody)} · total ${s(tDrawn)}`);
+          };
+        }
 
         const blob = new Blob([html], { type: "text/html" });
         blobUrl = URL.createObjectURL(blob);
@@ -153,6 +167,8 @@ export default function DashboardPage() {
           </button>
         </div>
       </header>
+
+      {timing && <div className="bg-amber-50 px-3 py-1 text-[11px] text-amber-900">{timing}</div>}
 
       {/* Body */}
       <main className="relative flex-1 overflow-hidden">

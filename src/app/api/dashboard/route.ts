@@ -39,6 +39,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const t0 = performance.now();
   const force = req.nextUrl.searchParams.get("refresh") === "1";
   if (req.nextUrl.searchParams.get("refreshImages") === "1") {
     clearDriveCache();
@@ -56,6 +57,7 @@ export async function GET(req: NextRequest) {
 
     // Stored copy, at once (see src/lib/dashboard-data.ts).
     const { json, at, stored } = await getDashboardData(members, force);
+    const tData = performance.now();
 
     const origin = req.nextUrl.origin;
     const templatePath = path.join(process.cwd(), "public", "dashboard_template.html");
@@ -84,6 +86,8 @@ export async function GET(req: NextRequest) {
         "Cache-Control": "no-store",
         Vary: "Accept-Encoding",
         "X-Data-At": at,
+        // Shown on the page with ?timing=1: ms for the numbers, and for the whole reply.
+        "X-Timing": `${Math.round(tData - t0)},${Math.round(performance.now() - t0)}`,
         "X-Data-Stored": stored ? "1" : "0", // "0": read fresh every time, nothing newer to wait for
         ...(encoding ? { "Content-Encoding": encoding } : {}),
       },
