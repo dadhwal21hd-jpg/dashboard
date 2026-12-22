@@ -6,32 +6,47 @@ import { useRouter } from "next/navigation";
 
 type Status = "loading" | "ready" | "error";
 
+/** "22 Dec, 10:42" in the viewer's own clock. */
+function asOf(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(+d)) return "";
+  return d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+// A copy older than this was served while fresh numbers load behind it
+// (src/lib/dashboard-data.ts); the page then checks back a few times.
+const OLD_AFTER_MS = 2 * 60 * 1000;
+const CHECKS_MS = [20_000, 40_000, 70_000, 120_000];
+
 export default function DashboardPage() {
   const { data: session, status: authStatus } = useSession();
   const router = useRouter();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [status, setStatus] = useState<Status>("loading");
   const [errorMsg, setErrorMsg] = useState<string>("");
-  const [lastRefresh, setLastRefresh] = useState<number>(() => Date.now());
+  const [load, setLoad] = useState<{ n: number; force: boolean }>({ n: 0, force: false });
+  const [dataAt, setDataAt] = useState<string>("");
+  const [newer, setNewer] = useState(false);
+  const [stored, setStored] = useState(true);
 
   // Redirect to /login if not signed in
   useEffect(() => {
     if (authStatus === "unauthenticated") router.replace("/login");
   }, [authStatus, router]);
 
-  // Load dashboard HTML into the iframe via blob URL
+  // Load dashboard HTML into the iframe via blob URL. Starts at once — the
+  // middleware already let only signed-in users in; a 401 goes to /login.
   useEffect(() => {
-    if (authStatus !== "authenticated") return;
-
     let cancelled = false;
     let blobUrl: string | null = null;
 
     (async () => {
       setStatus("loading");
       setErrorMsg("");
+      setNewer(false);
       try {
-        const url = `/api/dashboard${lastRefresh ? `?t=${lastRefresh}` : ""}`;
-        const res = await fetch(url, { cache: "no-store" });
+        const res = await fetch(`/api/dashboard?t=${Date.now()}${load.force ? "&refresh=1" : ""}`, { cache: "no-store" });
+        if (res.status === 401) { router.replace("/login"); return; }
         if (!res.ok) {
           let msg = `HTTP ${res.status}`;
           try {
@@ -48,6 +63,9 @@ export default function DashboardPage() {
         if (iframeRef.current) {
           iframeRef.current.src = blobUrl;
         }
+        setDataAt(res.headers.get("X-Data-At") ?? "");
+        // Only a stored copy can be behind; an unstored one ("everyone") is read fresh.
+        setStored(res.headers.get("X-Data-Stored") !== "0");
         setStatus("ready");
       } catch (err) {
         if (cancelled) return;
@@ -60,24 +78,29 @@ export default function DashboardPage() {
       cancelled = true;
       if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
-  }, [authStatus, lastRefresh]);
+  }, [load, router]);
 
-  const handleRefresh = async () => {
-    // Bust the server cache too
-    await fetch("/api/dashboard?refresh=1", { cache: "no-store" }).catch(() => {});
-    setLastRefresh(Date.now());
-  };
+  // An old copy was shown: check back until fresher numbers are stored.
+  useEffect(() => {
+    if (status !== "ready" || !dataAt || !stored || newer) return;
+    if (Date.now() - new Date(dataAt).getTime() < OLD_AFTER_MS) return;
+    let stop = false;
+    const timers = CHECKS_MS.map((ms) => setTimeout(async () => {
+      if (stop) return;
+      try {
+        const r = await fetch(`/api/dashboard?meta=1&t=${Date.now()}`, { cache: "no-store" });
+        const j = r.ok ? await r.json() : null;
+        if (!stop && j?.at && new Date(j.at) > new Date(dataAt)) { stop = true; setNewer(true); }
+      } catch { /* try again at the next check */ }
+    }, ms));
+    return () => { stop = true; timers.forEach(clearTimeout); };
+  }, [status, dataAt, stored, newer]);
+
+  const handleRefresh = () => setLoad((l) => ({ n: l.n + 1, force: true }));
+  const showNewer = () => setLoad((l) => ({ n: l.n + 1, force: false }));
 
   // h-dvh, not h-screen: on a phone 100vh is the height with the browser's
   // toolbars hidden, so the bottom of the dashboard sat behind them.
-  if (authStatus === "loading") {
-    return (
-      <div className="flex h-dvh items-center justify-center bg-stone-100">
-        <Spinner />
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-dvh flex-col bg-stone-100">
       {/* Top bar */}
@@ -89,11 +112,26 @@ export default function DashboardPage() {
               SDWL AI LENS
             </h1>
             <p className="truncate text-[11px] text-stone-500">
-              Signed in as {session?.user?.email}
+              {dataAt ? `Numbers as of ${asOf(dataAt)}` : session?.user?.email ? `Signed in as ${session.user.email}` : "\u00a0"}
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {newer && status === "ready" && (
+            <button
+              onClick={showNewer}
+              className="rounded-md bg-[#b5622a] px-3 py-2 text-xs font-medium text-white transition hover:bg-[#9a5223] sm:py-1.5"
+            >
+              Newer numbers · Show
+            </button>
+          )}
+          <button
+            onClick={() => router.push("/dashboard/setup")}
+            title="Choose which customers this screen shows (master code needed)"
+            className="rounded-md px-2.5 py-2 text-xs font-medium text-stone-500 transition hover:text-stone-900 sm:px-3 sm:py-1.5"
+          >
+            Customers
+          </button>
           <button
             onClick={handleRefresh}
             disabled={status === "loading"}

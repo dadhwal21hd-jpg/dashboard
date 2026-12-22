@@ -8,7 +8,9 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { fetchSheetRows, fetchReturnsRows } from "@/lib/sheets";
 import { foldPartyAliases, fetchSalesBuyers, salesFromSupabase } from "@/lib/oracle";
-import { process as runProcessor, viewBrandNames, isExcludedBuyer, type Brand } from "@/lib/processor";
+import { unstable_cache } from "next/cache";
+import { process as runProcessor, viewBrandNames, isExcludedBuyer } from "@/lib/processor";
+import { DROP_BRANDS, VERSION } from "@/lib/dashboard-data";
 import { CLUSTERS } from "@/lib/clusters";
 import { scopeKey, DEFAULT_MEMBERS } from "@/lib/scope";
 import { SCOPE_COOKIE, SCOPE_COOKIE_MAX, encodeScope, readScope } from "@/lib/scope-cookie";
@@ -17,6 +19,40 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const noStore = { "Cache-Control": "no-store" };
+
+/** Every customer with sales, pieces dispatched — same sales source and brands
+ *  as the dashboard, so every customer it could show is listed. */
+async function computeCustomers(): Promise<{ name: string; qty: number }[]> {
+  let customers: { name: string; qty: number }[];
+  if (salesFromSupabase()) {
+    // Buyer + quantity only (~4 s, vs ~18 s for full lines). Pieces are
+    // dispatched, not net of returns — the list is only for picking.
+    const rows = await foldPartyAliases((await fetchSalesBuyers(false, viewBrandNames(DROP_BRANDS))).rows, false);
+    const byName = new Map<string, { spellings: Map<string, number>; qty: number }>();
+    for (const r of rows) {
+      const name = String(r["Buyer Name"] ?? "").trim();
+      if (!name || isExcludedBuyer(name)) continue;
+      const e = byName.get(scopeKey(name)) ?? { spellings: new Map<string, number>(), qty: 0 };
+      e.spellings.set(name, (e.spellings.get(name) ?? 0) + 1);
+      e.qty += Number(r["Quantity"]) || 0;
+      byName.set(scopeKey(name), e);
+    }
+    // Same spelling the dashboard uses: the one on the most lines.
+    customers = [...byName.values()].map((e) => ({
+      name: [...e.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0],
+      qty: Math.round(e.qty),
+    }));
+  } else {
+    const [{ rows: s }, { rows: r }] = await Promise.all([fetchSheetRows(false), fetchReturnsRows(false)]);
+    const [rows, returnRows] = await Promise.all([foldPartyAliases(s, false), foldPartyAliases(r, false)]);
+    customers = runProcessor(rows, returnRows, { dropBrands: DROP_BRANDS }).customers.map((c) => ({ name: c.name, qty: c.qty }));
+  }
+  if (!customers.length) throw new Error("No customers read"); // never store an empty list
+  return customers.sort((a, b) => b.qty - a.qty);
+}
+
+/** Kept in Vercel's Data Cache; an hour-old list is served at once and rebuilt behind it. */
+const customerList = unstable_cache(computeCustomers, ["setup-customers", VERSION], { revalidate: 3600 });
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -51,35 +87,8 @@ export async function POST(req: NextRequest) {
     return res;
   }
 
-  // Default action: the choices.
-  // Same sales source and brands as the dashboard route, so every customer it
-  // could show is listed here.
-  const dropBrands: Brand[] = []; // all brands shown — owner, 14 Dec 2026
-  let customers: { name: string; qty: number }[];
-  if (salesFromSupabase()) {
-    // Buyer + quantity only (~4 s, vs ~18 s for full lines). Pieces are
-    // dispatched, not net of returns — the list is only for picking.
-    const rows = await foldPartyAliases((await fetchSalesBuyers(false, viewBrandNames(dropBrands))).rows, false);
-    const byName = new Map<string, { spellings: Map<string, number>; qty: number }>();
-    for (const r of rows) {
-      const name = String(r["Buyer Name"] ?? "").trim();
-      if (!name || isExcludedBuyer(name)) continue;
-      const e = byName.get(scopeKey(name)) ?? { spellings: new Map<string, number>(), qty: 0 };
-      e.spellings.set(name, (e.spellings.get(name) ?? 0) + 1);
-      e.qty += Number(r["Quantity"]) || 0;
-      byName.set(scopeKey(name), e);
-    }
-    // Same spelling the dashboard uses: the one on the most lines.
-    customers = [...byName.values()].map((e) => ({
-      name: [...e.spellings.entries()].sort((a, b) => b[1] - a[1])[0][0],
-      qty: Math.round(e.qty),
-    }));
-  } else {
-    const [{ rows: s }, { rows: r }] = await Promise.all([fetchSheetRows(false), fetchReturnsRows(false)]);
-    const [rows, returnRows] = await Promise.all([foldPartyAliases(s, false), foldPartyAliases(r, false)]);
-    customers = runProcessor(rows, returnRows, { dropBrands }).customers.map((c) => ({ name: c.name, qty: c.qty }));
-  }
-  customers.sort((a, b) => b.qty - a.qty);
+  // Default action: the choices (stored, so the page opens at once).
+  const customers = await customerList();
   const byKey = new Map(customers.map((c) => [scopeKey(c.name), c.name]));
   const clusters = CLUSTERS
     .map((c) => ({ name: c.name, members: c.members.map((m) => byKey.get(scopeKey(m))).filter((m): m is string => !!m) }))

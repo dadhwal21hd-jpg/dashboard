@@ -40,7 +40,21 @@ Google Sheet  DASH (sales) + GOODS_RETURN (returns)
   → src/app/dashboard/      blob-URL iframe
 ```
 
-- `?refresh=1` busts the sheet / alias / design caches (the "↻ Refresh data" button).
+- **The page opens from a stored copy** (owner, 22 Dec 2026: "always instant") —
+  [src/lib/dashboard-data.ts](src/lib/dashboard-data.ts) keeps each scope's
+  numbers in Vercel's Data Cache (`unstable_cache`, shared by every instance,
+  keyed by deployment). A copy over 60 s old is still served at once and
+  rebuilt in the background (Vercel `waitUntil`; locally `next start` holds
+  the reply until the rebuild ends — don't read that as slow). The top bar
+  shows "Numbers as of …" (`X-Data-At`); when the copy was old the page asks
+  `?meta=1` a few times and offers "Newer numbers · Show". A failed read never
+  replaces a good copy. "Everyone" (~1.9 MB compressed, over the 2 MB item
+  limit once base64) is not stored and reads fresh (`X-Data-Stored: 0`).
+  Measured locally 22 Dec: stored open 10-25 ms vs 3-12 s; refresh 3.7 s.
+  Per-viewer fields (`_user`, codes, design token) are added per request,
+  never stored. Never call `revalidateTag` inside the cached build.
+- `?refresh=1` throws the stored copy away and busts the sheet / alias / design
+  caches (the "↻ Refresh data" button) — it waits for fresh numbers.
 - `?refreshImages=1` additionally clears cached design **photos** — deliberately
   separate, see §8.
 - Auth: NextAuth + Google OAuth, allowlist `ALLOWED_EMAILS`
@@ -81,9 +95,11 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   13 s; DATA 24 MB (1.44 MB brotli) — the Frontier default is 2.8 MB / 167 KB.
   On brand "All", units add fabric metres (570,767) to pieces — expected.
 - **Who the screen shows is picked per browser** — owner, 10 Dec 2026: "show
-  the customer only their own stats". Hidden page **`/dashboard/setup`** (not
-  linked anywhere; Google sign-in + `MASTER_UNLOCK_CODE` if set) lists groups
-  and customers; the pick is saved in an httpOnly cookie `lens_scope`, signed
+  the customer only their own stats". Page **`/dashboard/setup`**, opened by the
+  dashboard's small "Customers" button (owner, 22 Dec 2026; Google sign-in +
+  `MASTER_UNLOCK_CODE` if set, remembered for that tab only) lists groups
+  (one-click "Show", or pick firms) and customers (tick, then "Show these N");
+  the customer list is stored in the Data Cache for an hour; the pick is saved in an httpOnly cookie `lens_scope`, signed
   with `NEXTAUTH_SECRET` ([src/lib/scope-cookie.ts](src/lib/scope-cookie.ts),
   API [src/app/api/scope/route.ts](src/app/api/scope/route.ts)). The dashboard
   route passes the members to `process()` as `onlyCustomers` (everyone else
@@ -139,7 +155,10 @@ Returns move to `oracle_gr_report` only once its uploader refreshes it daily
   paging still took 26-29 s (pages slow down with depth, timeouts when several
   ran at once) — so `readViewByYear()` reads one window per **quarter**,
   each paged "after the last line_key", 10 windows at a time, and checks the
-  total against the view's count (a short read throws). Measured 21 Dec:
+  total against each window's own count, asked on its first page (a short
+  read throws). One count over the whole view with the buyer filter took
+  ~2.9 s, at the 3 s statement limit for the anon key, so under load it was
+  cancelled and reads failed or took 8-12 s (22 Dec 2026). Measured 21 Dec:
   all 151,326 lines in 6.5 s (yearly windows, 6 at a time: 13-18 s — the
   current year's ~30 pages sat in one queue). Never ask for `count=exact` on
   every page.

@@ -5,14 +5,10 @@ import { promisify } from "node:util";
 import { brotliCompress, gzip, constants as zlibConstants } from "node:zlib";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { fetchSheetRows, fetchReturnsRows } from "@/lib/sheets";
-import { foldPartyAliases, partyNameFolder, fetchBrandedSales, salesFromSupabase } from "@/lib/oracle";
-import { process as runProcessor, viewBrandNames, type Brand } from "@/lib/processor";
-import { fetchDesignMap, designsConfigured } from "@/lib/designs";
+import { designsConfigured } from "@/lib/designs";
 import { getStableDesignToken } from "@/lib/signing";
 import { clearDriveCache } from "@/lib/drive";
-import { fetchStockMap } from "@/lib/stock";
-import { scopeNamer } from "@/lib/scope";
+import { getDashboardData, getDashboardAt } from "@/lib/dashboard-data";
 import { SCOPE_COOKIE, decodeScope } from "@/lib/scope-cookie";
 
 export const dynamic = "force-dynamic";
@@ -49,71 +45,35 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Fabric (Labotanica) and suits (Unstitched) were off 11 Nov – 14 Dec 2026; list a brand here to switch it off again.
-    // It is dropped from sales and returns, and left out of the Supabase read.
-    const dropBrands: Brand[] = []; // all brands shown — owner, 14 Dec 2026
-
     // Only the customers this browser was set up to show (/dashboard/setup) —
     // see src/lib/scope.ts. null = everyone.
     const members = decodeScope(req.cookies.get(SCOPE_COOKIE)?.value);
-    const scopeName = scopeNamer(members);
 
-    // Sales: the DASH sheet tab, or — with SALES_SOURCE=supabase — the Oracle
-    // ledger views in Supabase (owner, 14 Dec 2026), reading only the scope's
-    // customers. Returns stay on the sheet either way. Buyer spellings are
-    // merged through party_aliases.
-    const [{ rows: salesRows, fetchedAt, fromCache }, { rows: retRows }] = await Promise.all([
-      salesFromSupabase() ? fetchBrandedSales(force, viewBrandNames(dropBrands), members) : fetchSheetRows(force),
-      fetchReturnsRows(force),
-    ]);
-    const [rows, returnRows] = await Promise.all([
-      foldPartyAliases(salesRows, force),
-      foldPartyAliases(retRows, force),
-    ]);
-
-    const data = runProcessor(rows, returnRows, {
-      dropBrands,
-      ...(members ? { onlyCustomers: members } : {}),
-    });
-
-    const [designMap, { stock: stockMap, held: heldMap }, foldName] = await Promise.all([
-      fetchDesignMap(force),
-      fetchStockMap(force),
-      partyNameFolder(),
-    ]);
-    const ordered = new Set(data.raw.map((r) => r.sn));
-    const designStyles = Object.keys(designMap).filter((sn) => ordered.has(sn));
-    const stock: Record<string, number> = {};
-    for (const [sn, qty] of Object.entries(stockMap)) {
-      if (ordered.has(sn)) stock[sn] = qty;
+    // The page's "newer numbers?" check: just when the stored copy was read.
+    if (req.nextUrl.searchParams.get("meta") === "1") {
+      return NextResponse.json({ at: await getDashboardAt(members) }, { headers: { "Cache-Control": "no-store" } });
     }
-    // Who each style's stock is held for (open orders), names spelled as in sales.
-    const held: Record<string, [string, number][]> = {};
-    for (const [sn, list] of Object.entries(heldMap)) {
-      if (ordered.has(sn)) held[sn] = list.map(([c, q]) => [scopeName(foldName(c)), q]);
-    }
+
+    // Stored copy, at once (see src/lib/dashboard-data.ts).
+    const { json, at, stored } = await getDashboardData(members, force);
 
     const origin = req.nextUrl.origin;
     const templatePath = path.join(process.cwd(), "public", "dashboard_template.html");
     const template = await readFile(templatePath, "utf-8");
 
-    const meta = {
-      ...data,
-      _fetched_at: new Date(fetchedAt).toISOString(),
-      _from_cache: fromCache,
+    // Per viewer, so never stored with the numbers.
+    const viewer = {
       _user: session.user.email,
       _master_code:   process.env.MASTER_UNLOCK_CODE   || "",
       _customer_code: process.env.CUSTOMER_UNLOCK_CODE || "",
-      _designs:       designStyles,
       _design_base:   designsConfigured() ? `${origin}/api/design` : "",
       _design_token:  designsConfigured() ? await getStableDesignToken(session.user.email) : "",
-      _stock:         stock,
-      _stock_held:    held,
     };
 
+    // A function, so "$&" or "$'" in a name is never read as a replace pattern.
     const injected = template.replace(
       "/*__DATA__*/",
-      `const DATA = ${JSON.stringify(meta)};`,
+      () => `const DATA = Object.assign(${json}, ${JSON.stringify(viewer)});`,
     );
 
     const { data: payload, encoding } = await encodeFor(req, injected);
@@ -123,6 +83,8 @@ export async function GET(req: NextRequest) {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         Vary: "Accept-Encoding",
+        "X-Data-At": at,
+        "X-Data-Stored": stored ? "1" : "0", // "0": read fresh every time, nothing newer to wait for
         ...(encoding ? { "Content-Encoding": encoding } : {}),
       },
     });

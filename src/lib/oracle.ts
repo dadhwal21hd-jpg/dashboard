@@ -189,8 +189,8 @@ async function getJSON<T>(url: string, init: RequestInit): Promise<{ rows: T[]; 
 }
 
 /** All rows of a view matching `conds` (PostgREST conditions, ANDed), read in
- *  one window per financial year, each window paged by line_key. Checks the
- *  total against the view's own count, so a short read throws. */
+ *  one window per quarter, each window paged by line_key. Checks each window
+ *  against its own count, so a short read throws. */
 async function readViewByYear<T extends { line_key: string } = BillLine>(
   view: string, conds: string[], cols = SALES_COLS,
 ): Promise<T[]> {
@@ -214,31 +214,35 @@ async function readViewByYear<T extends { line_key: string } = BillLine>(
     }
   }
 
+  // Each window's first page also asks for that window's count, so a short
+  // read throws. (One count over the whole view with the buyer filter took
+  // ~2.9 s — right at Supabase's 3 s limit for this key, so under load it was
+  // cancelled and the whole read failed or took 8-12 s; 22 Dec 2026.)
   const readWindow = async (w: string[]) => {
     const out: T[] = [];
     let after = "";
+    let total = NaN;
     for (;;) {
       const key = after ? `&line_key=gt.${encodeURIComponent(after)}` : "";
-      const { rows } = await getJSON<T>(
-        `${base}/rest/v1/${view}?select=${cols}${where(w)}${key}&order=line_key&limit=${PAGE}`, init);
+      const { rows, res } = await getJSON<T>(
+        `${base}/rest/v1/${view}?select=${cols}${where(w)}${key}&order=line_key&limit=${PAGE}`,
+        after ? init : { ...init, headers: { ...headers, Prefer: "count=exact" } });
+      if (!after) total = Number((res.headers.get("content-range") || "").split("/")[1]);
       out.push(...rows);
-      if (rows.length < PAGE) return out;
+      if (rows.length < PAGE) break;
       after = rows[rows.length - 1].line_key;
     }
+    // Lines can be added during the read; FEWER than the count is the bug.
+    if (!Number.isFinite(total) || out.length < total) throw new Error(`${view}: read ${out.length} of ${total} rows (${w.join(" ")})`);
+    return out;
   };
 
-  const countP = getJSON<unknown>(`${base}/rest/v1/${view}?select=line_key${where([])}&limit=1`,
-    { ...init, headers: { ...headers, Prefer: "count=exact" } });
   const parts: T[][] = new Array(windows.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(WINDOW_CONCURRENCY, windows.length) }, async () => {
     while (next < windows.length) { const i = next++; parts[i] = await readWindow(windows[i]); }
   }));
-  const rows = parts.flat();
-  const total = Number(((await countP).res.headers.get("content-range") || "").split("/")[1]);
-  // Lines can be added during the read; FEWER than the count is the bug.
-  if (!Number.isFinite(total) || rows.length < total) throw new Error(`${view}: read ${rows.length} of ${total} rows`);
-  return rows;
+  return parts.flat();
 }
 
 // Longest buyer condition sent to Supabase; a longer customer list reads
