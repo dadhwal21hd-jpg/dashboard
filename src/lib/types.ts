@@ -69,7 +69,8 @@ export interface RawRow {
   sn: string;
   q: number;
   p: number;
-  d: string;
+  /** The date cell as written — only when it differs from `dt`; use `d || dt`. */
+  d?: string;
   dt: string | null;
   /** Authoritative brand for this row — 'kk' | 'rstudio' | 'other' |
    *  'unknown'. Computed server-side from Item Description when present

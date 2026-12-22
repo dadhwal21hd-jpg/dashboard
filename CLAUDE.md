@@ -351,8 +351,9 @@ The contract between the halves; the template consumes it verbatim as `DATA`
 (`D`). Renaming a field means grepping the template.
 
 - `raw: RawRow[]` — every sales row, compact keys: `c` customer · `sc` sub cut ·
-  `sn` style · `q` qty · `p` price · `d` raw date · `dt` ISO date or null · `br`
-  brand. **Most client features compute from `raw`**, so the filter bar can
+  `sn` style · `q` qty · `p` price · `d` raw date **only when it differs from
+  `dt`** (read it as `r.d || r.dt`; 22 Dec 2026, −280 KB on Frontier) · `dt` ISO
+  date or null · `br` brand. **Most client features compute from `raw`**, so the filter bar can
   re-derive everything.
 - `returns_raw: RawRow[]` — same shape, positive quantities.
 - `subcuts` / `customers` / `style_groups` / `monthly` — pre-aggregated, net of

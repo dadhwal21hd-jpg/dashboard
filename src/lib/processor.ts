@@ -114,6 +114,14 @@ export function parseDate(d: unknown): Date | null {
   return null;
 }
 
+/** The date as stored on a row: `dt` (ISO) always, `d` (the cell as written)
+ *  only when it differs — the same date twice was 214 KB of the Frontier page
+ *  (22 Dec 2026). Readers use `r.d || r.dt`. */
+function rawDate(date: string, dt: Date | null): { d?: string; dt: string | null } {
+  const iso = dt ? isoDate(dt) : null;
+  return date && date !== iso ? { d: date, dt: iso } : { dt: iso };
+}
+
 function isoDate(d: Date): string {
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, "0");
@@ -483,7 +491,7 @@ export function process(
       const dt = parseDate(date);
       returns.push({
         c: cust, sc, sn, q: qty, p: Math.trunc(price),
-        d: date, dt: dt ? isoDate(dt) : null, br: brand,
+        ...rawDate(date, dt), br: brand,
       });
     }
   }
@@ -697,8 +705,7 @@ export function process(
       c: cust, sc, sn,
       q: qty,
       p: Math.trunc(price),
-      d: date,
-      dt: dt ? isoDate(dt) : null,
+      ...rawDate(date, dt),
       br: brand,
     };
   });

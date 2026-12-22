@@ -37,7 +37,7 @@ const MAX_B64 = 1_900_000;
  *  or the setup list): stored copies of an older shape are then never served.
  *  Not keyed by deployment — that wiped every customer's copy on each deploy
  *  and made their next open wait for a full read (22 Dec 2026). */
-export const VERSION = "data-1";
+export const VERSION = "data-2"; // data-2: raw rows drop `d` when it equals `dt`
 
 // Fabric (Labotanica) and suits (Unstitched) were off 11 Nov – 14 Dec 2026; list a brand here to switch it off again.
 // It is dropped from sales and returns, and left out of the Supabase read.

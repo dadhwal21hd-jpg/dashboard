@@ -2680,7 +2680,7 @@ function styleBuyers(sn) {
     let a = acc[r.c];
     if (!a) a = acc[r.c] = {name:r.c, qty:0, gross:0, ret:0, rev:0, dates:new Set(), first:null, last:null};
     a.qty += r.q; a.gross += r.q; a.rev += r.q * r.p;
-    if (r.d) a.dates.add(r.d);
+    if (r.d || r.dt) a.dates.add(r.d || r.dt);
   }
 
   // Net this style's Goods Returns off the buyer who sent them back. Without
@@ -3004,7 +3004,7 @@ function openDrillByName(custName, rowEl) {
       st[r.sn].qty += r.q;
       st[r.sn].rev += rev;
       if (r.p > 0) st[r.sn].price = r.p;
-      if (r.d) st[r.sn].dates.add(r.d);
+      if (r.d || r.dt) st[r.sn].dates.add(r.d || r.dt);
     }
     // Net Goods Returns into this customer's (or cluster's) breakdown too —
     // otherwise their top-line qty (netted via getFA()) would disagree with
