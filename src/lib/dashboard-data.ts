@@ -10,8 +10,8 @@
  * - `force` (↻ Refresh) throws the copy away and waits for a fresh read.
  * - A failed read never replaces a good copy (the build throws; Next keeps the
  *   old one).
- * - Keyed by deployment, so a new deploy never serves numbers built by older
- *   code (first open per scope after a deploy waits for a read).
+ * - Keyed by VERSION, bumped by hand when the data's shape changes, so a
+ *   deploy keeps every stored copy.
  * - A copy over MAX_B64 (the "everyone" scope, ~1.5 MB compressed) is not
  *   stored — Vercel's Data Cache takes at most 2 MB an item. It is read fresh,
  *   as before.
@@ -33,7 +33,11 @@ const unbr = promisify(brotliDecompress);
 /** Seconds before a stored copy counts as old and is rebuilt in the background. */
 const STALE_AFTER = 60;
 const MAX_B64 = 1_900_000;
-export const VERSION = process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || "dev";
+/** Bump when the shape of the stored data changes (processor.ts / types.ts output,
+ *  or the setup list): stored copies of an older shape are then never served.
+ *  Not keyed by deployment — that wiped every customer's copy on each deploy
+ *  and made their next open wait for a full read (22 Dec 2026). */
+export const VERSION = "data-1";
 
 // Fabric (Labotanica) and suits (Unstitched) were off 11 Nov – 14 Dec 2026; list a brand here to switch it off again.
 // It is dropped from sales and returns, and left out of the Supabase read.
@@ -41,6 +45,21 @@ export const DROP_BRANDS: Brand[] = []; // all brands shown — owner, 14 Dec 20
 
 type Stored = { at: string; b64: string };
 class TooBig extends Error { constructor(public value: Stored) { super("dashboard copy too big to cache"); } }
+
+/** The returns sheet, shared by every instance and scope (Data Cache, rebuilt
+ *  behind a 5-minute-old copy) — read whole from Google it took 1.8-4.4 s of
+ *  every cold build. An empty read is never stored (fetchReturnsRows never
+ *  throws; empty = failed). */
+const cachedReturns = unstable_cache(async () => {
+  const r = await fetchReturnsRows(true);
+  if (!r.rows.length) throw new Error("returns read came back empty");
+  return r;
+}, ["returns-sheet", VERSION], { revalidate: 300, tags: ["returns-sheet"] });
+
+async function sharedReturns(force: boolean) {
+  if (force) return fetchReturnsRows(true); // ↻ Refresh: the tag was expired outside the build
+  try { return await cachedReturns(); } catch { return fetchReturnsRows(false); }
+}
 
 /** Scopes whose next build must skip every memory cache (↻ Refresh). */
 const forceNext = new Set<string>();
@@ -54,7 +73,7 @@ async function build(members: ScopeMembers, force: boolean): Promise<{ json: str
   // merged through party_aliases.
   const [{ rows: salesRows, fetchedAt, fromCache }, { rows: retRows }, designMap, { stock: stockMap, held: heldMap }] = await Promise.all([
     salesFromSupabase() ? fetchBrandedSales(force, viewBrandNames(DROP_BRANDS), members) : fetchSheetRows(force),
-    fetchReturnsRows(force),
+    sharedReturns(force),
     fetchDesignMap(false), // never force here: revalidateTag can't run inside a cached build
     fetchStockMap(force),
   ]);
@@ -108,6 +127,7 @@ export async function getDashboardData(members: ScopeMembers, force = false): Pr
   if (force) {
     forceNext.add(h);
     clearDesignCache();
+    revalidateTag("returns-sheet", { expire: 0 });
     revalidateTag(`dash-${h}`, { expire: 0 });
   }
   let s: Stored;

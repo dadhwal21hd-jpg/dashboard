@@ -43,7 +43,8 @@ Google Sheet  DASH (sales) + GOODS_RETURN (returns)
 - **The page opens from a stored copy** (owner, 22 Dec 2026: "always instant") —
   [src/lib/dashboard-data.ts](src/lib/dashboard-data.ts) keeps each scope's
   numbers in Vercel's Data Cache (`unstable_cache`, shared by every instance,
-  keyed by deployment). A copy over 60 s old is still served at once and
+  keyed by `VERSION` — **bump it when processor/types output changes**; keying
+  by deployment wiped every customer's copy on each deploy). A copy over 60 s old is still served at once and
   rebuilt in the background (Vercel `waitUntil`; locally `next start` holds
   the reply until the rebuild ends — don't read that as slow). The top bar
   shows "Numbers as of …" (`X-Data-At`); when the copy was old the page asks
@@ -53,6 +54,19 @@ Google Sheet  DASH (sales) + GOODS_RETURN (returns)
   Measured locally 22 Dec: stored open 10-25 ms vs 3-12 s; refresh 3.7 s.
   Per-viewer fields (`_user`, codes, design token) are added per request,
   never stored. Never call `revalidateTag` inside the cached build.
+  The returns sheet is shared the same way (5 min, 633 KB; it was 1.8-4.4 s of
+  every cold build).
+- **The browser keeps the last dashboard too** (22 Dec 2026, customers found
+  the first open slow): [src/app/dashboard/local-copy.ts](src/app/dashboard/local-copy.ts)
+  stores it in Cache Storage; the next visit shows it before any network,
+  then the server's copy replaces it (quietly if within 2.5 s, else "Newer
+  numbers · Show"). Cleared on sign-out, 401, and when the setup page changes
+  the scope — it must never show another scope's customers.
+- DATA is injected as a JSON string for `JSON.parse` (`<` escaped), not a JS
+  object literal — phones parse it faster (best of 3, headless Chrome: 257 →
+  120 ms; 4× slow CPU 711 → 594; 6× 1,259 → 1,082). Fonts load without
+  blocking paint; the chart doesn't animate on the first draw (`_animReady`).
+- `?timing=1` on /dashboard shows where the opening time went.
 - `?refresh=1` throws the stored copy away and busts the sheet / alias / design
   caches (the "↻ Refresh data" button) — it waits for fresh numbers.
 - `?refreshImages=1` additionally clears cached design **photos** — deliberately

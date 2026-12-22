@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { clearLocalDashboard } from "../local-copy";
 
 type Customer = { name: string; qty: number };
 type Options = {
@@ -88,7 +89,7 @@ export default function ScopeSetupPage() {
 
   async function save(members: string[] | "*") {
     setBusy(true); setErr("");
-    try { await call(code, { action: "save", members }); router.push("/dashboard"); }
+    try { await call(code, { action: "save", members }); await clearLocalDashboard(); router.push("/dashboard"); }
     catch (x) { setErr(x instanceof Error ? x.message : "Failed"); setBusy(false); }
   }
 

@@ -4,7 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SDWL AI LENS</title>
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<!-- Fonts load without holding up the first paint (fallback font for a moment). -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{
   --bg:#f4f2ee;--surface:#fff;--surface2:#f8f7f4;--border:#e2ddd6;--border2:#ccc8c0;
@@ -2037,8 +2039,11 @@ function shortN(n){n=Math.round(n);return n>=1e5?(n/1e5).toFixed(1)+'L':n>=1e3?(
 
 /** Grow bars/fills from zero to their target size, staggered. Used on every
  *  Overview render and again when the Overview tab is re-opened. */
+// No grow animation while the page first draws (165-265 ms on a slow phone);
+// set true once the first draw is done.
+let _animReady = false;
 function animateGrow(root) {
-  if (!root) return;
+  if (!root || !_animReady) return;
   const els = [...root.querySelectorAll('.bl-bar, .bar-fill')];
   els.forEach(e => {
     e.style.transition = 'none';
@@ -4563,7 +4568,7 @@ document.addEventListener('keydown', e => {
 /*__DATA__*/
 if(typeof DATA!=='undefined'&&DATA){
   D=DATA;FILTERED_RAW=[...D.raw];FILTERED_RETURNS=[...(D.returns_raw||[])];
-  document.addEventListener('DOMContentLoaded',()=>initDashboard());
+  document.addEventListener('DOMContentLoaded',()=>{ initDashboard(); _animReady = true; });
 }
 </script>
 </body>

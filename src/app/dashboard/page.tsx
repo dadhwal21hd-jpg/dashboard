@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { readLocal, writeLocal, clearLocalDashboard, type Copy } from "./local-copy";
 
 type Status = "loading" | "ready" | "error";
 
@@ -36,20 +37,40 @@ export default function DashboardPage() {
     if (authStatus === "unauthenticated") router.replace("/login");
   }, [authStatus, router]);
 
-  // Load dashboard HTML into the iframe via blob URL. Starts at once — the
-  // middleware already let only signed-in users in; a 401 goes to /login.
+  // The page shown now and a newer one waiting for "Show", as blob URLs.
+  const shownUrl = useRef<string | null>(null);
+  const pending = useRef<Copy | null>(null);
+
+  function show(c: Copy, onDrawn?: () => void) {
+    const url = URL.createObjectURL(new Blob([c.html], { type: "text/html" }));
+    if (iframeRef.current) {
+      iframeRef.current.onload = onDrawn ?? null;
+      iframeRef.current.src = url;
+    }
+    if (shownUrl.current) URL.revokeObjectURL(shownUrl.current);
+    shownUrl.current = url;
+    setDataAt(c.at);
+    setStored(c.stored);
+    setNewer(false);
+    setStatus("ready");
+  }
+
+  // Load: first this phone's own last copy (instant, no network), then the
+  // server's. Starts at once — the middleware already let only signed-in
+  // users in; a 401 goes to /login.
   useEffect(() => {
     let cancelled = false;
-    let blobUrl: string | null = null;
 
     (async () => {
-      setStatus("loading");
       setErrorMsg("");
-      setNewer(false);
       const t0 = performance.now();
+      const local = load.force ? null : await readLocal();
+      if (cancelled) return;
+      const tLocal = performance.now();
+      if (local) show(local); else setStatus("loading");
       try {
         const res = await fetch(`/api/dashboard?t=${Date.now()}${load.force ? "&refresh=1" : ""}`, { cache: "no-store" });
-        if (res.status === 401) { router.replace("/login"); return; }
+        if (res.status === 401) { await clearLocalDashboard(); router.replace("/login"); return; }
         if (!res.ok) {
           let msg = `HTTP ${res.status}`;
           try {
@@ -62,37 +83,44 @@ export default function DashboardPage() {
         const html = await res.text();
         if (cancelled) return;
         const tBody = performance.now();
-        if (new URLSearchParams(window.location.search).get("timing") === "1" && iframeRef.current) {
+        const copy: Copy = {
+          html,
+          at: res.headers.get("X-Data-At") ?? "",
+          // Only a stored copy can be behind; an unstored one ("everyone") is read fresh.
+          stored: res.headers.get("X-Data-Stored") !== "0",
+        };
+        void writeLocal(copy);
+
+        let onDrawn: (() => void) | undefined;
+        if (new URLSearchParams(window.location.search).get("timing") === "1") {
           const [srvData, srvAll] = (res.headers.get("X-Timing") ?? "").split(",");
-          const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-          const page = s(t0);
-          iframeRef.current.onload = () => {
+          const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+          const page = sec(t0);
+          const phone = local ? `phone copy ${sec(tLocal - t0)} · ` : "";
+          onDrawn = () => {
             const tDrawn = performance.now();
-            setTiming(`page ${page} · numbers ${srvData} ms · server ${srvAll} ms · reply ${s(tHead - t0)} · download ${s(tBody - tHead)} (${(html.length / 1e6).toFixed(1)} MB) · draw ${s(tDrawn - tBody)} · total ${s(tDrawn)}`);
+            setTiming(`page ${page} · ${phone}numbers ${srvData} ms · server ${srvAll} ms · reply ${sec(tHead - t0)} · download ${sec(tBody - tHead)} (${(html.length / 1e6).toFixed(1)} MB) · draw ${sec(tDrawn - tBody)} · total ${sec(tDrawn)}`);
           };
         }
 
-        const blob = new Blob([html], { type: "text/html" });
-        blobUrl = URL.createObjectURL(blob);
-        if (iframeRef.current) {
-          iframeRef.current.src = blobUrl;
+        if (!local) show(copy, onDrawn);
+        else if (copy.at !== local.at || copy.stored !== local.stored) {
+          // Swap quietly if it came almost at once; otherwise don't pull the
+          // page from under someone already using it — offer it.
+          if (performance.now() - tLocal < 2500) show(copy, onDrawn);
+          else { pending.current = copy; setNewer(true); }
         }
-        setDataAt(res.headers.get("X-Data-At") ?? "");
-        // Only a stored copy can be behind; an unstored one ("everyone") is read fresh.
-        setStored(res.headers.get("X-Data-Stored") !== "0");
-        setStatus("ready");
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || local) return; // the phone's copy stays up
         setErrorMsg(err instanceof Error ? err.message : "Failed to load dashboard");
         setStatus("error");
       }
     })();
 
-    return () => {
-      cancelled = true;
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
-    };
+    return () => { cancelled = true; };
   }, [load, router]);
+
+  useEffect(() => () => { if (shownUrl.current) URL.revokeObjectURL(shownUrl.current); }, []);
 
   // An old copy was shown: check back until fresher numbers are stored.
   useEffect(() => {
@@ -111,7 +139,10 @@ export default function DashboardPage() {
   }, [status, dataAt, stored, newer]);
 
   const handleRefresh = () => setLoad((l) => ({ n: l.n + 1, force: true }));
-  const showNewer = () => setLoad((l) => ({ n: l.n + 1, force: false }));
+  const showNewer = () => {
+    if (pending.current) { show(pending.current); pending.current = null; }
+    else setLoad((l) => ({ n: l.n + 1, force: false }));
+  };
 
   // h-dvh, not h-screen: on a phone 100vh is the height with the browser's
   // toolbars hidden, so the bottom of the dashboard sat behind them.
@@ -160,7 +191,7 @@ export default function DashboardPage() {
             )}
           </button>
           <button
-            onClick={() => signOut({ callbackUrl: "/login" })}
+            onClick={async () => { await clearLocalDashboard(); signOut({ callbackUrl: "/login" }); }}
             className="rounded-md px-2.5 py-2 text-xs font-medium text-stone-500 transition hover:text-stone-900 sm:px-3 sm:py-1.5"
           >
             Sign out
